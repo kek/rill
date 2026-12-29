@@ -116,13 +116,13 @@ defmodule Rill.RiverKeysTest do
     key(s, :alt, false)
     assert focus.() == one
 
-    chord(s, [:super, :m])
+    chord(s, [:super, :f])
     wait(fn -> window(s, "one").mode == :maximized end)
     assert window(s, "one").rect == {6, 6, 1268, 708}
 
-    chord(s, [:super, :f])
+    chord(s, [:super, :shift, :f])
     wait(fn -> window(s, "one").mode == :fullscreen end)
-    chord(s, [:super, :f])
+    chord(s, [:super, :shift, :f])
     wait(fn -> window(s, "one").mode == :normal end)
 
     # Snapping, focus by direction, and undo.
@@ -170,6 +170,18 @@ defmodule Rill.RiverKeysTest do
     chord(s, [:esc])
     wait(fn -> get(s, "policy_state().op == nil") end)
     assert focus.() == one
+
+    # Super+M: the same for moving.
+    {x, y, w, h} = window(s, "one").rect
+    move(s, {10, 700})
+    chord(s, [:super, :m])
+    wait(fn -> get(s, "policy_state().op != nil") end)
+    chord(s, [:left])
+    wait(fn -> window(s, "one").rect == {x - 48, y, w, h} end)
+    move(s, {30, 700})
+    wait(fn -> window(s, "one").rect == {x - 28, y, w, h} end)
+    chord(s, [:return])
+    wait(fn -> get(s, "policy_state().op == nil") end)
 
     # Another program chooses the window: here the one used before this one.
     before = Enum.at(get(s, "policy_state().mru"), 1)

@@ -375,6 +375,37 @@ defmodule Rill.PolicyTest do
     assert (r |> go({:closed, 3})).op == nil
   end
 
+  test "moving with the keyboard" do
+    s = three() |> go({:pointer, 0, 0})
+    {x, y, w, h} = at(s, 3)
+
+    m =
+      s
+      |> key(:move_mode)
+      |> key({:select_side, 1})
+      |> key({:focus, :down})
+      |> go({:op_delta, 5, 6})
+
+    assert at(m, 3) == {x + 53, y + 54, w, h}
+    done = key(m, :move_mode)
+    assert {done.op, at(key(done, :undo), 3)} == {nil, {x, y, w, h}}
+    back = key(m, :cancel)
+    assert {back.op, at(back, 3), back.history} == {nil, {x, y, w, h}, s.history}
+    # From moving straight to resizing.
+    assert key(m, :resize_mode).op.kind == :resize
+    # Never out of sight.
+    far = Enum.reduce(1..99, m, fn _, m -> key(m, {:select_side, -1}) end)
+    {fx, _, _, _} = at(far, 3)
+    assert fx + w > 0
+    # A maximized window gets its size back, and Escape maximizes it again.
+    big = key(s, :maximize)
+    m = key(big, :move_mode)
+    assert {_, _, ^w, ^h} = at(m, 3)
+    assert %{mode: :normal, restore: nil} = m.windows[3]
+    back = key(m, :cancel)
+    assert {at(back, 3), back.windows[3].mode} == {at(big, 3), :maximized}
+  end
+
   test "a program can pick the window" do
     s = three() |> go({:title, 2, "a\tb\nc"})
     assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
@@ -453,6 +484,7 @@ defmodule Rill.PolicyTest do
                :undo,
                :help,
                :resize_mode,
+               :move_mode,
                {:select_side, 1},
                :cancel,
                {:find, "t"},

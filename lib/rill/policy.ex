@@ -186,6 +186,7 @@ defmodule Rill.Policy do
 
   def handle(%{op: %{kind: :move} = op} = s, {:op_delta, dx, dy}) do
     {x, y, w, h} = op.start
+    s = %{s | op: Map.put(op, :delta, {dx, dy})}
 
     if op.moved or abs(dx) + abs(dy) > 3 do
       s = if op.moved, do: s, else: unmaximize_under_pointer(s, op)
@@ -318,8 +319,8 @@ defmodule Rill.Policy do
       else: handle(%{s | menu: nil}, {:key, action})
   end
 
-  # Resizing with the keyboard: arrows, also with Super still down, or the pointer.
-  # Return, a click or the same key again keeps the size, Escape does not. Any
+  # Moving or resizing with the keyboard: arrows, also with Super still down, or the pointer.
+  # Return, a click or the same key again keeps the change, Escape does not. Any
   # other shortcut keeps it and does its work.
   def handle(%{op: %{was: was} = op} = s, {:key, action}) do
     case action do
@@ -330,7 +331,9 @@ defmodule Rill.Policy do
       {:focus, :up} -> {nudge(s, 0, -1), []}
       {:focus, :down} -> {nudge(s, 0, 1), []}
       :cancel -> {back_to(%{s | op: nil, history: Enum.drop(s.history, 1)}, %{op.id => was}), []}
-      done when done in [:accept, :resize_mode] -> {%{s | op: nil}, []}
+      :accept -> {%{s | op: nil}, []}
+      :resize_mode when op.kind == :resize -> {%{s | op: nil}, []}
+      :move_mode when op.kind == :move -> {%{s | op: nil}, []}
       other -> handle(%{s | op: nil}, {:key, other})
     end
   end
@@ -474,6 +477,31 @@ defmodule Rill.Policy do
     if s.windows[id].mode == :fullscreen,
       do: {restore(s, id), []},
       else: {fullscreen(s, id, nil), []}
+  end
+
+  # A maximized or snapped window gets its old size back, below the same edge.
+  defp window_action(s, :move_mode, id) do
+    win = s.windows[id]
+
+    if win.rect == nil or win.mode == :fullscreen do
+      {s, []}
+    else
+      was = places(s)[id]
+      s = s |> activate(id) |> start_move(id)
+      {x, y, w, _} = win.rect
+      {_, _, rw, rh} = win.restore || win.rect
+      rect = {x + div(w - rw, 2), y, rw, rh}
+
+      s =
+        if win.restore do
+          free = %{mode: :normal, snap: {nil, nil}, restore: nil, rect: rect, want: {rw, rh}}
+          update(s, id, &Map.merge(%{&1 | glide: &1.glide + 1}, free))
+        else
+          s
+        end
+
+      {%{s | op: Map.merge(s.op, %{was: was, delta: {0, 0}, start: rect, moved: true})}, []}
+    end
   end
 
   # From the corner nearest the pointer, if that is in the window.
@@ -803,6 +831,18 @@ defmodule Rill.Policy do
         s = note(s)
         %{put(s, win) | op: %{kind: :resize, id: id, start: win.rect, edges: edges, moved: true}}
     end
+  end
+
+  # One arrow key further, but never off every screen.
+  defp nudge(%{op: %{kind: :move} = op} = s, dx, dy) do
+    {x, y, w, h} = op.start
+    {ox, oy} = op.delta
+    start = {x + dx * @nudge, y + dy * @nudge, w, h}
+    to = {elem(start, 0) + ox, elem(start, 1) + oy, w, h}
+
+    if Enum.any?(s.outputs, fn {_, o} -> visible?(to, o.usable) end),
+      do: elem(handle(%{s | op: %{op | start: start}}, {:op_delta, ox, oy}), 0),
+      else: s
   end
 
   # One arrow key wider, narrower, taller or lower.

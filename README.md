@@ -19,10 +19,10 @@ made to be rewritten while it runs.
 | Super+Return | terminal |
 | Super+Q | close |
 | Super+H, Super+Shift+H | hide, bring back |
-| Super+M, Super+F | maximize, fullscreen |
+| Super+F, Super+Shift+F | maximize, fullscreen |
 | Super+arrows | focus the nearest window that way |
 | Super+Ctrl+arrows | snap to a half; left then up makes a quarter; the opposite way undoes it |
-| Super+R | resize with the arrows or by moving the pointer; Return or a click keeps it, Escape does not |
+| Super+M, Super+R | move, resize with the arrows or by moving the pointer; Return or a click keeps it, Escape does not |
 | Super+? or Super+/ | show all shortcuts; any key or click closes it |
 | Super+Z | undo the last move, resize, snap, hide or plan |
 | Super+X | the menu, at the pointer (arrows and Return work) |
