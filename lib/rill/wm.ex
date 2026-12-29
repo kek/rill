@@ -38,7 +38,14 @@ defmodule Rill.WM do
     "river_xkb_bindings_v1" => 3,
     "river_layer_shell_v1" => 1
   }
-  @modal %{"escape" => :cancel, "return" => :accept, "up" => {:select, -1}, "down" => {:select, 1}}
+  @modal %{
+    "escape" => :cancel,
+    "return" => :accept,
+    "up" => {:select, -1},
+    "down" => {:select, 1},
+    "left" => {:select_side, -1},
+    "right" => {:select_side, 1}
+  }
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

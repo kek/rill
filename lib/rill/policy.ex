@@ -24,6 +24,7 @@ defmodule Rill.Policy do
   @alt 8
   @min 60
   @undo 30
+  @nudge 48
 
   # `snap` is the half or quarter it fills, as {side, side}. `glide` goes up when
   # it should move there smoothly rather than at once.
@@ -196,6 +197,7 @@ defmodule Rill.Policy do
   end
 
   def handle(%{op: %{kind: :resize} = op} = s, {:op_delta, dx, dy}) do
+    s = %{s | op: Map.put(op, :delta, {dx, dy})}
     {_, _, w, h} = op.start
     {minw, minh, maxw, maxh} = s.windows[op.id].hints
     w = w + axis(op.edges, @west, @east, dx)
@@ -316,6 +318,23 @@ defmodule Rill.Policy do
       else: handle(%{s | menu: nil}, {:key, action})
   end
 
+  # Resizing with the keyboard: arrows, also with Super still down, or the pointer.
+  # Return, a click or the same key again keeps the size, Escape does not. Any
+  # other shortcut keeps it and does its work.
+  def handle(%{op: %{was: was} = op} = s, {:key, action}) do
+    case action do
+      {:select, d} -> {nudge(s, 0, d), []}
+      {:select_side, d} -> {nudge(s, d, 0), []}
+      {:focus, :left} -> {nudge(s, -1, 0), []}
+      {:focus, :right} -> {nudge(s, 1, 0), []}
+      {:focus, :up} -> {nudge(s, 0, -1), []}
+      {:focus, :down} -> {nudge(s, 0, 1), []}
+      :cancel -> {back_to(%{s | op: nil, history: Enum.drop(s.history, 1)}, %{op.id => was}), []}
+      done when done in [:accept, :resize_mode] -> {%{s | op: nil}, []}
+      other -> handle(%{s | op: nil}, {:key, other})
+    end
+  end
+
   def handle(s, {:key, {:locked, action}}), do: action(s, action)
   def handle(s, {:key, action}), do: action(s, action)
 
@@ -359,6 +378,7 @@ defmodule Rill.Policy do
     do: choose(%{s | menu: nil}, elem(Enum.at(s.menu.items, i), 1))
 
   def action(s, {:select, _}), do: {s, []}
+  def action(s, {:select_side, _}), do: {s, []}
   def action(s, :accept), do: {if(s.switcher, do: commit(s), else: s), []}
   def action(s, :terminal), do: {s, [{:spawn, s.config.terminal}]}
   def action(s, {:spawn, command}), do: {s, [{:spawn, command}]}
@@ -454,6 +474,27 @@ defmodule Rill.Policy do
     if s.windows[id].mode == :fullscreen,
       do: {restore(s, id), []},
       else: {fullscreen(s, id, nil), []}
+  end
+
+  # From the corner nearest the pointer, if that is in the window.
+  defp window_action(s, :resize_mode, id) do
+    win = s.windows[id]
+
+    if win.rect == nil or win.mode == :fullscreen do
+      {s, []}
+    else
+      {px, py} = s.pointer
+      {mx, my} = center(win.rect)
+      inside? = inside?(s.pointer, win.rect)
+
+      edges =
+        if(inside? and px < mx, do: @west, else: @east) |||
+          if(inside? and py < my, do: @top, else: @bottom)
+
+      was = places(s)[id]
+      s = s |> activate(id) |> start_resize(id, edges)
+      {%{s | op: Map.merge(s.op, %{was: was, delta: {0, 0}})}, []}
+    end
   end
 
   defp window_action(s, {:to_output, side}, id), do: {s |> note() |> to_output(id, side), []}
@@ -764,6 +805,15 @@ defmodule Rill.Policy do
     end
   end
 
+  # One arrow key wider, narrower, taller or lower.
+  defp nudge(%{op: op} = s, dx, dy) do
+    {x, y, w, h} = op.start
+    {minw, minh, maxw, maxh} = s.windows[op.id].hints
+    start = {x, y, limit(w + dx * @nudge, minw, maxw), limit(h + dy * @nudge, minh, maxh)}
+    {dx, dy} = op.delta
+    elem(handle(%{s | op: %{op | start: start}}, {:op_delta, dx, dy}), 0)
+  end
+
   # Dragging a maximized or snapped window gives it its old size back, under the pointer.
   defp unmaximize_under_pointer(s, op) do
     case s.windows[op.id] do
@@ -1062,6 +1112,7 @@ defmodule Rill.Policy do
         color =
           cond do
             id == selected -> c.selected
+            match?(%{op: %{was: _, id: ^id}}, s) -> c.selected
             id == s.focus -> c.focused
             true -> c.unfocused
           end
@@ -1095,7 +1146,7 @@ defmodule Rill.Policy do
       keys:
         cond do
           s.locked -> :locked
-          s.menu || s.pick || s.switcher -> :modal
+          s.menu || s.pick || s.switcher || match?(%{was: _}, s.op) -> :modal
           true -> :normal
         end,
       watch_mods: if(s.switcher, do: @alt, else: 0),

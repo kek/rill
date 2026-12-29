@@ -97,6 +97,7 @@ defmodule Rill.Help do
   defp describe(:maximize), do: {8, "Maximize, and back"}
   defp describe({:snap, _}), do: {9, "Snap to a half or quarter"}
   defp describe({:to_output, _}), do: {10, "To another monitor"}
+  defp describe(:resize_mode), do: {10, "Resize: arrows or pointer, Return"}
   defp describe(:hide), do: {11, "Hide"}
   defp describe(:unhide), do: {12, "Bring back"}
   defp describe(:undo), do: {13, "Undo a move, resize or hide"}

@@ -344,6 +344,37 @@ defmodule Rill.PolicyTest do
     assert [%{id: 3, focused: true}, %{id: 2}, %{id: 1}] = Policy.desktop(s).windows
   end
 
+  test "resizing with the keyboard" do
+    s = three() |> go({:pointer, 0, 0})
+    {x, y, 200, 100} = at(s, 3)
+    r = key(s, :resize_mode)
+    assert Policy.view(r).keys == :modal
+    r = r |> key({:select_side, 1}) |> key({:focus, :right}) |> key({:select, 1})
+    assert r.windows[3].want == {296, 148}
+    # The pointer adds to it, and there is a smallest size.
+    r = go(r, {:op_delta, 10, 5})
+    assert r.windows[3].want == {306, 153}
+    small = Enum.reduce(1..20, r, fn _, r -> key(r, {:select, -1}) end)
+    assert {_, 60} = go(small, {:op_delta, 0, 0}).windows[3].want
+    r = go(r, {:size, 3, 306, 153})
+    done = key(r, :accept)
+    assert {done.op, at(done, 3)} == {nil, {x, y, 306, 153}}
+    assert at(key(done, :undo), 3) == {x, y, 200, 100}
+    # Escape puts it back, and leaves nothing to undo.
+    back = key(r, :cancel)
+    assert {back.op, at(back, 3), back.history} == {nil, {x, y, 200, 100}, s.history}
+    # From the corner the pointer is in: here the opposite one stays.
+    r =
+      s
+      |> go({:pointer, x + 5, y + 5})
+      |> key(:resize_mode)
+      |> go([{:op_delta, -20, -10}, {:size, 3, 220, 110}])
+
+    assert at(r, 3) == {x - 20, y - 10, 220, 110}
+    assert %{op: nil, focus: 2} = key(r, :hide)
+    assert (r |> go({:closed, 3})).op == nil
+  end
+
   test "a program can pick the window" do
     s = three() |> go({:title, 2, "a\tb\nc"})
     assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
@@ -417,7 +448,17 @@ defmodule Rill.PolicyTest do
             {:interact, id},
             {:key, pick.(actions)},
             {:key, pick.(actions)},
-            {:key, pick.([:undo, :help, {:find, "t"}, {:snap, :left}, {:snap, :down}])},
+            {:key,
+             pick.([
+               :undo,
+               :help,
+               :resize_mode,
+               {:select_side, 1},
+               :cancel,
+               {:find, "t"},
+               {:snap, :left},
+               {:snap, :down}
+             ])},
             {:mods, pick.([0, 8])},
             {:border_press, id, pick.([1, 5, 10]), pick.([@left, @right])},
             {:op_delta, :rand.uniform(200) - 100, :rand.uniform(200) - 100},

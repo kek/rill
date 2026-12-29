@@ -153,6 +153,24 @@ defmodule Rill.RiverKeysTest do
     assert :ok = get(s, "plan([{:place, #{two}, {700, 300, 400, 300}}, {:focus, #{one}}])")
     wait(fn -> elem(window(s, "two").rect, 0) == 700 end)
 
+    # Super+R: arrows, the pointer without a button, then a click.
+    {_, _, w, h} = window(s, "one").rect
+    move(s, {10, 700})
+    chord(s, [:super, :r])
+    wait(fn -> get(s, "policy_state().op != nil") end)
+    chord(s, [:right])
+    wait(fn -> window(s, "one").want == {w + 48, h} end)
+    move(s, {40, 710})
+    wait(fn -> match?({ww, _} when ww > w + 60, window(s, "one").want) end)
+    click(s)
+    wait(fn -> get(s, "policy_state().op == nil") end)
+    chord(s, [:super, :r])
+    wait(fn -> get(s, "policy_state().op != nil") end)
+    chord(s, [:left])
+    chord(s, [:esc])
+    wait(fn -> get(s, "policy_state().op == nil") end)
+    assert focus.() == one
+
     # Another program chooses the window: here the one used before this one.
     before = Enum.at(get(s, "policy_state().mru"), 1)
     second = ~S(printf %s "$RILL_WINDOWS" | sed -n 2p | cut -f1)
