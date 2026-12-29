@@ -1,0 +1,104 @@
+defmodule Rill.Config do
+  @moduledoc """
+  Defaults, and the user's `~/.config/rill/config.exs`: an Elixir file whose
+  last expression is a map with the settings to change. `keys` are merged into
+  the default ones (`nil` removes one), everything else replaces.
+  """
+
+  def defaults do
+    %{
+      policy: Rill.Policy,
+      border: 4,
+      # How far outside the border the mouse still grabs it.
+      grab: 8,
+      font: 18,
+      # Milliseconds; 0 turns animations off.
+      animation: 160,
+      terminal: "foot",
+      colors: %{
+        focused: 0x55AAAA,
+        unfocused: 0x9EEEEE,
+        selected: 0x448844,
+        outline: 0xDD0000,
+        menu_bg: 0xEAFFEA,
+        menu_fg: 0x000000,
+        menu_hover: 0x448844,
+        menu_hover_fg: 0xEAFFEA,
+        menu_border: 0x88CC88
+      },
+      keys: %{
+        "super+return" => :terminal,
+        "super+q" => :close,
+        "super+h" => :hide,
+        "super+shift+h" => :unhide,
+        "super+m" => :maximize,
+        "super+f" => :fullscreen,
+        "super+x" => :menu,
+        "super+?" => :help,
+        "super+/" => :help,
+        "super+z" => :undo,
+        "super+left" => {:focus, :left},
+        "super+right" => {:focus, :right},
+        "super+up" => {:focus, :up},
+        "super+down" => {:focus, :down},
+        "super+ctrl+left" => {:snap, :left},
+        "super+ctrl+right" => {:snap, :right},
+        "super+ctrl+up" => {:snap, :up},
+        "super+ctrl+down" => {:snap, :down},
+        "super+shift+left" => {:to_output, :left},
+        "super+shift+right" => {:to_output, :right},
+        "super+ctrl+alt+q" => :exit,
+        "alt+tab" => {:cycle, 1},
+        "alt+shift+tab" => {:cycle, -1},
+        "alt+backtab" => {:cycle, -1},
+        "alt+shift+backtab" => {:cycle, -1}
+      },
+      # What the list of shortcuts calls a key, when it should not guess.
+      help: %{},
+      # Actions that also work while the screen is locked: `{:locked, action}`.
+      pointer: %{"super+left" => :move, "super+right" => :resize}
+    }
+  end
+
+  def path do
+    System.get_env("RILL_CONFIG") ||
+      Path.join(System.get_env("XDG_CONFIG_HOME") || Path.expand("~/.config"), "rill/config.exs")
+  end
+
+  @doc "`{:ok, config}`, or `{:error, message}` when the file does not work."
+  def load(path \\ path()) do
+    if File.exists?(path) do
+      {user, _} = Code.eval_file(path)
+      {:ok, merge(defaults(), user)}
+    else
+      {:ok, defaults()}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    kind, reason -> {:error, inspect({kind, reason})}
+  end
+
+  def merge(base, user) do
+    config =
+      Map.merge(base, user, fn
+        k, a, b when k in [:keys, :colors, :pointer, :help] -> Map.merge(a, b)
+        _, _, b -> b
+      end)
+
+    config = %{config | keys: Map.reject(config.keys, fn {_, action} -> action == nil end)}
+    # Fail here, where the old config can stay, rather than when it is used.
+    for {k, _} <- config.keys, do: Rill.Keys.parse(k)
+    for {k, _} <- config.pointer, do: button(k)
+    true = is_integer(config.border) and config.border >= 0
+    {:module, _} = Code.ensure_loaded(config.policy)
+    config
+  end
+
+  def button(text) do
+    {mods, [button]} = text |> String.split("+") |> Enum.split(-1)
+    code = Map.fetch!(%{"left" => 0x110, "right" => 0x111, "middle" => 0x112}, button)
+    {_, mods} = Rill.Keys.parse(Enum.join(mods ++ ["space"], "+"))
+    {code, mods}
+  end
+end

@@ -1,0 +1,289 @@
+defmodule Rill.RiverTest.Case do
+  use ExUnit.CaseTemplate
+  alias Rill.Test.Screen
+
+  using do
+    quote do
+      import Rill.Test.Screen
+      @moduletag :river
+      @moduletag timeout: 60_000
+    end
+  end
+
+  def screen(opts \\ []) do
+    # Socket paths must be short.
+    dir =
+      Path.join(
+        System.get_env("RILL_TEST_DIR") || System.tmp_dir!(),
+        "rill#{System.pid()}-#{System.unique_integer([:positive])}"
+      )
+
+    s = Screen.start(dir, opts)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Screen.stop(s)
+      unless System.get_env("RILL_TEST_KEEP"), do: File.rm_rf!(dir)
+    end)
+
+    s
+  end
+end
+
+defmodule Rill.RiverMouseTest do
+  use ExUnit.Case, async: true
+  use Rill.RiverTest.Case
+  import Rill.RiverTest.Case, only: [screen: 0]
+
+  test "borders, menu and Super with the mouse" do
+    s = screen()
+    %{rect: {x, y, w, h}} = spawn_window(s, "one")
+
+    # Right button on the border moves it, left resizes.
+    drag(s, {x + 100, y - 2}, {x + 160, y + 48}, :right)
+    wait(fn -> window(s, "one").rect == {x + 60, y + 50, w, h} end)
+    {x, y} = {x + 60, y + 50}
+    drag(s, {x + w + 2, y + 80}, {x + w + 122, y + 80})
+    wait(fn -> match?({^x, ^y, nw, ^h} when nw > w + 100, window(s, "one").rect) end)
+    {_, _, w, _} = window(s, "one").rect
+    drag(s, {x - 2, y - 2}, {x - 62, y - 42})
+    wait(fn -> elem(window(s, "one").rect, 2) > w + 40 end)
+    {nx, ny, nw, nh} = window(s, "one").rect
+    assert {nx + nw, ny + nh} == {x + w, y + h}
+    assert get(s, "policy_state().op") == nil
+
+    # Super with the left button, inside the window.
+    key(s, :super, true)
+    drag(s, {nx + 50, ny + 50}, {nx + 20, ny + 90})
+    key(s, :super, false)
+    wait(fn -> window(s, "one").rect == {nx - 30, ny + 40, nw, nh} end)
+
+    # A press on the border that is released at once must not leave a drag on.
+    {x, y, _, _} = window(s, "one").rect
+
+    s
+    |> move({x + 50, y - 2})
+    |> button(:left, true)
+    |> button(:left, false)
+    |> move({x + 90, y + 200})
+
+    wait(fn -> get(s, "policy_state().op") == nil end)
+
+    # Close through the desktop menu.
+    s |> move({20, 20}) |> click(:right)
+    %{rect: {mx, my, _, _}} = wait(fn -> get(s, "view().list") end)
+    row = get(s, "policy_state().metrics.row")
+    s |> move({mx + 20, my + 2 + 6 * row + 5}) |> click()
+    wait(fn -> get(s, "policy_state().pick") == :close end)
+    s |> move({x + 60, y + 60}) |> click()
+    wait(fn -> get(s, "policy_state().windows") == %{} end)
+  end
+end
+
+defmodule Rill.RiverKeysTest do
+  use ExUnit.Case, async: true
+  use Rill.RiverTest.Case
+  import Rill.RiverTest.Case, only: [screen: 1]
+
+  test "alt-tab, maximize, and keys while locked" do
+    s = screen(config: ~s|%{terminal: "env > $XDG_RUNTIME_DIR/ran", border: 6}|)
+    %{id: one} = spawn_window(s, "one")
+    %{id: two} = spawn_window(s, "two")
+    %{id: three} = spawn_window(s, "three")
+    focus = fn -> get(s, "policy_state().focus") end
+    assert focus.() == three
+
+    # Quick taps go back and forth.
+    chord(s, [:alt, :tab])
+    wait(fn -> focus.() == two end)
+    chord(s, [:alt, :tab])
+    wait(fn -> focus.() == three end)
+
+    # Held, nothing is decided until alt is released.
+    key(s, :alt, true)
+    for _ <- 1..2, d <- [true, false], do: key(s, :tab, d)
+    wait(fn -> get(s, "policy_state().switcher.index") == 2 end)
+    assert focus.() == three
+    key(s, :alt, false)
+    wait(fn -> focus.() == one end)
+    assert get(s, "policy_state().mru") == [one, three, two]
+
+    key(s, :alt, true)
+    key(s, :shift, true)
+    for d <- [true, false], do: key(s, :tab, d)
+    wait(fn -> get(s, "policy_state().switcher.index") == 2 end)
+    for n <- [:shift, :esc], d <- [n == :esc, false], do: key(s, n, d)
+    wait(fn -> get(s, "policy_state().switcher") == nil end)
+    key(s, :alt, false)
+    assert focus.() == one
+
+    chord(s, [:super, :m])
+    wait(fn -> window(s, "one").mode == :maximized end)
+    assert window(s, "one").rect == {6, 6, 1268, 708}
+
+    chord(s, [:super, :f])
+    wait(fn -> window(s, "one").mode == :fullscreen end)
+    chord(s, [:super, :f])
+    wait(fn -> window(s, "one").mode == :normal end)
+
+    # Snapping, focus by direction, and undo.
+    was = window(s, "one").rect
+    chord(s, [:super, :ctrl, :right])
+    wait(fn -> match?({x, 6, w, _} when x >= 646 and w > 600, window(s, "one").rect) end)
+
+    wait(fn ->
+      get(
+        s,
+        "Enum.all?(Map.values(:sys.get_state(Rill.WM).windows), &(&1.size == {elem(&1.rect, 2), elem(&1.rect, 3)} and is_tuple(&1.box)))"
+      )
+    end)
+
+    shot(s, "snapped")
+    {x, _, w, _} = window(s, "one").rect
+    assert x + w == 1274
+    # Only a window whose size we chose is told to keep to it.
+    held = fn id -> get(s, "Map.get(:sys.get_state(Rill.WM).windows[#{id}].sent, :tiled, 0)") end
+    assert {held.(one), held.(three)} == {15, 0}
+    chord(s, [:super, :left])
+    wait(fn -> focus.() != one end)
+    chord(s, [:super, :right])
+    wait(fn -> focus.() == one end)
+    chord(s, [:super, :z])
+    wait(fn -> window(s, "one").rect == was end)
+    assert {:error, _} = get(s, "plan([{:close, #{one}}])")
+    assert :ok = get(s, "plan([{:place, #{two}, {700, 300, 400, 300}}, {:focus, #{one}}])")
+    wait(fn -> elem(window(s, "two").rect, 0) == 700 end)
+
+    # Another program chooses the window: here the one used before this one.
+    before = Enum.at(get(s, "policy_state().mru"), 1)
+    second = ~S(printf %s "$RILL_WINDOWS" | sed -n 2p | cut -f1)
+    get(s, "action(#{inspect({:pick_with, second})})")
+    wait(fn -> focus.() == before end)
+    get(s, "action({:activate, #{one}})")
+
+    # The list of shortcuts, with / and ? where a Swedish keyboard has them.
+    help? = fn -> get(s, "match?(%{help: true}, policy_state().menu)") end
+    chord(s, [:super, :shift, :seven])
+    wait(help?)
+    Process.sleep(200)
+    shot(s, "help")
+    chord(s, [:esc])
+    wait(fn -> not help?.() end)
+    chord(s, [:super, :shift, :plus])
+    wait(help?)
+    chord(s, [:super, :shift, :plus])
+    wait(fn -> not help?.() end)
+
+    # Nothing may start or close behind the lock screen.
+    locker = lock(s)
+    chord(s, [:super, :return])
+    chord(s, [:super, :q])
+    chord(s, [:super, :x])
+    Process.sleep(200)
+    refute File.exists?("#{s.dir}/ran")
+    assert get(s, "map_size(policy_state().windows)") == 3
+    send(locker, :unlock)
+    wait(fn -> not get(s, "policy_state().locked") end)
+    chord(s, [:super, :return])
+    wait(fn -> File.exists?("#{s.dir}/ran") and File.read!("#{s.dir}/ran") =~ "PATH=" end)
+    refute File.read!("#{s.dir}/ran") =~ ~r/^(MIX_ENV|RILL_(RUN|SRC|PATH)|BINDIR)=/m
+    chord(s, [:super, :q])
+    wait(fn -> get(s, "map_size(policy_state().windows)") == 2 end)
+  end
+end
+
+defmodule Rill.RiverReloadTest do
+  use ExUnit.Case, async: true
+  use Rill.RiverTest.Case
+  import Rill.RiverTest.Case, only: [screen: 1]
+
+  @tag timeout: 120_000
+  test "code, config and crashes, with windows open" do
+    src = Path.join(System.tmp_dir!(), "rill-src-#{System.pid()}")
+    File.mkdir_p!(src)
+
+    for f <- ~w(lib priv mix.exs _build/prod),
+        do:
+          (
+            File.mkdir_p!(Path.dirname("#{src}/#{f}"))
+            File.cp_r!(f, "#{src}/#{f}")
+          )
+
+    on_exit(fn -> File.rm_rf!(src) end)
+    s = screen(source: src)
+    spawn_window(s, "one")
+    spawn_window(s, "two")
+    chord(s, [:super, :h])
+    os_pid = get(s, "System.pid()")
+    policy = "#{src}/lib/rill/policy.ex"
+    original = File.read!(policy)
+
+    open = fn ->
+      get(s, "action(:menu)")
+      wait(fn -> get(s, "view().list") end).items
+    end
+
+    assert hd(open.()) == "New"
+    get(s, "action(:cancel)")
+
+    # The copy is compiled in full once, since its files are in another place.
+    assert {:ok, _} = get(s, "reload()")
+    assert {:ok, []} = get(s, "reload()")
+
+    # New code, same program, same windows.
+    File.write!(policy, String.replace(original, ~s({"New", :new}), ~s({"Fresh", :new})))
+    assert {:ok, [Rill.Policy]} = get(s, "reload()")
+    assert hd(open.()) == "Fresh"
+    get(s, "action(:cancel)")
+    assert get(s, "System.pid()") == os_pid
+    assert window(s, "two").hidden
+
+    # Code that does not compile changes nothing.
+    File.write!(policy, original <> "\nend")
+    assert {:error, _} = get(s, "reload()")
+    assert hd(open.()) == "Fresh"
+    get(s, "action(:cancel)")
+
+    # Code that crashes is taken out again.
+    File.write!(
+      policy,
+      String.replace(
+        original,
+        "defp open_menu(s, {x, y} = at, held?) do",
+        "defp open_menu(s, {x, y} = at, held?) do\n    raise \"oops\""
+      )
+    )
+
+    assert {:ok, _} = get(s, "reload()")
+    get(s, "action(:menu)")
+    wait(fn -> File.read!("#{s.dir}/rill.log") =~ "going back" end)
+    Process.sleep(100)
+    assert hd(open.()) == "Fresh"
+    get(s, "action(:cancel)")
+
+    # Config, on save.
+    File.write!("#{s.dir}/config.exs", "%{border: 9}")
+    wait(fn -> get(s, "hd(view().windows).border") == 9 end)
+    File.write!("#{s.dir}/config.exs", "%{border: ")
+    Process.sleep(1300)
+    assert get(s, "hd(view().windows).border") == 9
+
+    # The window manager dies, in part and then entirely. Meanwhile river has the
+    # windows draw title bars, which must be gone again: foot then needs less height.
+    hints = window(s, "one").hints
+    settled = fn -> wait(fn -> window(s, "one").hints == hints end) end
+    before = {window(s, "one").rect, window(s, "two").rect}
+    Process.sleep(400)
+    ask(s, "Process.exit(Process.whereis(Rill.WM), :kill)")
+    wait(fn -> match?({:ok, "2"}, ask(s, "map_size(policy_state().windows)")) end)
+    assert {window(s, "one").rect, window(s, "two").rect} == before
+    assert window(s, "two").hidden
+    settled.()
+    Process.sleep(400)
+    System.cmd("kill", ["-9", os_pid])
+    wait(fn -> match?({:ok, "2"}, ask(s, "map_size(policy_state().windows)")) end)
+    assert {window(s, "one").rect, window(s, "two").rect} == before
+    assert window(s, "two").hidden
+    settled.()
+    refute get(s, "System.pid()") == os_pid
+  end
+end

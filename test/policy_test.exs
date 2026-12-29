@@ -1,0 +1,463 @@
+defmodule Rill.PolicyTest do
+  use ExUnit.Case, async: true
+  alias Rill.Policy
+
+  @left 0x110
+  @right 0x111
+
+  defp run(s, events) do
+    Enum.reduce(events, {s, []}, fn e, {s, effects} ->
+      {s, new} = Policy.handle(s, e)
+      # Every state must be showable.
+      Policy.view(s)
+      {s, effects ++ new}
+    end)
+  end
+
+  defp go(s, events), do: elem(run(s, List.wrap(events)), 0)
+
+  defp desk,
+    do: go(Policy.new(Rill.Config.defaults()), {:output, 1, {0, 0, 1000, 800}, {0, 30, 1000, 770}})
+
+  defp add(s, id, opts \\ []) do
+    attrs =
+      Map.merge(
+        %{identifier: "w#{id}", title: "w#{id}", app_id: "x", parent: nil, hints: {0, 0, 0, 0}},
+        Map.new(opts)
+      )
+
+    go(s, [{:new, id, attrs}, {:size, id, 200, 100}])
+  end
+
+  defp three, do: desk() |> add(1) |> add(2) |> add(3)
+  defp key(s, a), do: go(s, {:key, a})
+
+  test "alt-tab goes back and forth between the last two windows" do
+    s = three()
+    assert s.focus == 3
+    s = s |> key({:cycle, 1}) |> go({:mods, 0})
+    assert {s.focus, s.mru} == {2, [2, 3, 1]}
+    s = s |> key({:cycle, 1}) |> go({:mods, 0})
+    assert {s.focus, s.mru} == {3, [3, 2, 1]}
+  end
+
+  test "holding alt walks the order without changing it" do
+    s = three() |> key({:cycle, 1}) |> key({:cycle, 1})
+    assert {s.focus, s.mru, s.stack} == {3, [3, 2, 1], [3, 2, 1]}
+    assert List.last(Policy.view(s).windows).id == 1
+    # Another modifier changing is not letting go of alt.
+    s = go(s, {:mods, 8})
+    assert s.switcher
+    s = go(s, {:mods, 0})
+    assert {s.focus, s.mru} == {1, [1, 3, 2]}
+  end
+
+  test "alt-tab goes round, backwards too, and escape changes nothing" do
+    s = three()
+    assert (s |> key({:cycle, -1}) |> go({:mods, 0})).focus == 1
+
+    assert (s |> key({:cycle, 1}) |> key({:cycle, 1}) |> key({:cycle, 1}) |> go({:mods, 0})).focus ==
+             3
+
+    s = s |> key({:cycle, 1}) |> key(:cancel) |> go({:mods, 0})
+    assert {s.focus, s.mru, s.switcher} == {3, [3, 2, 1], nil}
+  end
+
+  test "a window that closes while switching is skipped" do
+    s = three() |> key({:cycle, 1}) |> go({:closed, 2}) |> go({:mods, 0})
+    assert s.focus == 1
+    s = three() |> key({:cycle, 1}) |> key({:cycle, 1}) |> go({:closed, 3}) |> go({:mods, 0})
+    assert s.focus == 1
+    s = desk() |> add(1) |> key({:cycle, 1}) |> go({:closed, 1}) |> go({:mods, 0})
+    assert {s.focus, s.switcher} == {nil, nil}
+  end
+
+  test "hidden windows come last in alt-tab, and come back when chosen" do
+    s = three() |> key(:hide)
+    assert {s.focus, s.mru} == {2, [2, 1, 3]}
+    s = s |> key({:cycle, -1}) |> go({:mods, 0})
+    assert {s.focus, s.windows[3].hidden} == {3, false}
+  end
+
+  test "with every window hidden, alt-tab brings back the last one used" do
+    s = desk() |> add(1) |> add(2) |> key(:hide) |> key(:hide)
+    assert s.focus == nil
+    assert (s |> key({:cycle, 1}) |> go({:mods, 0})).focus == 2
+  end
+
+  test "closing focuses the previously used window" do
+    s = three() |> go({:interact, 1}) |> go({:closed, 1})
+    assert s.focus == 3
+  end
+
+  test "dialogs stay above their window" do
+    s = desk() |> add(1) |> add(2, parent: 1) |> add(3) |> go({:interact, 1})
+    assert s.stack == [2, 1, 3]
+    s = go(s, [{:interact, 3}, {:interact, 2}])
+    assert s.stack == [2, 1, 3]
+  end
+
+  test "dragging the top left corner keeps the opposite one in place" do
+    s = desk() |> add(1)
+    {x, y, w, h} = s.windows[1].rect
+    s = go(s, [{:border_press, 1, 1 + 4, @left}, {:op_delta, -50, -20}])
+    assert s.windows[1].want == {w + 50, h + 20}
+    # It rounds to whole characters, and may answer after the button is released.
+    s = go(s, [:op_release, {:size, 1, w + 45, h + 15}])
+    assert s.windows[1].rect == {x - 45, y - 15, w + 45, h + 15}
+  end
+
+  test "resizing respects the window's limits" do
+    s =
+      desk()
+      |> add(1, hints: {150, 90, 300, 0})
+      |> go([{:border_press, 1, 2 + 8, @left}, {:op_delta, -500, -500}])
+
+    assert s.windows[1].want == {150, 90}
+    assert go(s, {:op_delta, 500, 500}).windows[1].want == {300, 600}
+  end
+
+  test "right button on the border moves" do
+    s = desk() |> add(1)
+    {x, y, w, h} = s.windows[1].rect
+    s = go(s, [{:border_press, 1, 1, @right}, {:op_delta, 30, 40}, :op_release])
+    assert {s.windows[1].rect, s.op} == {{x + 30, y + 40, w, h}, nil}
+  end
+
+  test "maximize leaves room for the bar and border, and goes back" do
+    s = desk() |> add(1)
+    was = s.windows[1].rect
+    s = key(s, :maximize)
+    assert s.windows[1].rect == {4, 34, 992, 762}
+    s = s |> go({:size, 1, 990, 760}) |> key(:fullscreen) |> key(:fullscreen)
+    assert {s.windows[1].mode, s.windows[1].rect} == {:normal, was}
+  end
+
+  test "dragging a maximized window restores it under the pointer" do
+    s =
+      desk() |> add(1) |> key(:maximize) |> go([{:pointer, 500, 32}, {:border_press, 1, 1, @right}])
+
+    s = go(s, [{:op_delta, 10, 10}, {:op_delta, 20, 20}])
+    {x, _, w, _} = s.windows[1].rect
+    assert s.windows[1].mode == :normal and w == 200 and 520 >= x and 520 <= x + w
+  end
+
+  test "menu: press, drag to an item, release; then click a window" do
+    s = desk() |> add(1) |> go([{:desktop, :press, @right, {10, 40}}])
+    {x, y, _, _} = s.menu.rect
+    close = {x + 20, y + 2 + 6 * s.metrics.row + 5}
+    s = go(s, [{:desktop, :motion, nil, close}, {:desktop, :release, @right, close}])
+    assert {s.menu, s.pick, Policy.view(s).desktop} == {nil, :close, :top}
+    {wx, wy, _, _} = s.windows[1].rect
+    assert {%{pick: nil}, [{:close, 1}]} = run(s, [{:desktop, :press, @left, {wx + 5, wy + 5}}])
+  end
+
+  test "menu: a click keeps it open, even when it opens under the pointer" do
+    s =
+      desk()
+      |> go([{:desktop, :press, @right, {500, 790}}, {:desktop, :release, @right, {500, 790}}])
+
+    assert s.menu != nil and s.pick == nil
+    assert go(s, {:desktop, :press, @left, {10, 40}}).menu == nil
+  end
+
+  test "sweeping out a new window gives it that place" do
+    s = %{desk() | pick: :new}
+
+    {s, effects} =
+      run(s, [
+        {:desktop, :press, @left, {600, 500}},
+        {:desktop, :motion, nil, {300, 200}},
+        {:desktop, :release, @left, {300, 200}}
+      ])
+
+    assert effects == [{:spawn, "foot"}]
+
+    s =
+      go(
+        s,
+        {:new, 1, %{identifier: "a", title: nil, app_id: nil, parent: nil, hints: {0, 0, 0, 0}}}
+      )
+
+    assert {s.windows[1].rect, s.windows[1].want} == {{300, 200, 300, 300}, {300, 300}}
+  end
+
+  test "while locked, only keys marked for it work" do
+    s = desk() |> add(1) |> go({:locked, true})
+
+    assert {_, []} =
+             run(s, [
+               {:key, :terminal},
+               {:key, :close},
+               {:key, {:spawn, "x"}},
+               {:grab, :move},
+               {:key, :menu}
+             ])
+
+    assert {_, [{:spawn, "louder"}]} = run(s, [{:key, {:locked, {:spawn, "louder"}}}])
+    assert Policy.view(s).keys == :locked
+  end
+
+  test "windows come back when their monitor goes away" do
+    s =
+      desk()
+      |> go({:output, 2, {1000, 0, 1000, 800}, {1000, 0, 1000, 800}})
+      |> add(1)
+      |> key({:to_output, :right})
+
+    assert elem(s.windows[1].rect, 0) >= 1000
+    assert elem((s |> go({:output_gone, 2})).windows[1].rect, 0) + 200 <= 1000
+    f = s |> key(:fullscreen) |> go({:output_gone, 2})
+    assert f.windows[1].mode == :normal and elem(f.windows[1].rect, 0) + 200 <= 1000
+    m = s |> key(:maximize) |> go({:output_gone, 2})
+    assert m.windows[1].rect == {4, 34, 992, 762}
+    r = key(m, :maximize)
+    assert elem(r.windows[1].rect, 0) + 200 <= 1000
+  end
+
+  test "a restart puts windows back as they were" do
+    s = three() |> go({:interact, 2}) |> key(:maximize) |> go({:interact, 1}) |> key(:hide)
+    saved = Policy.snapshot(s)
+    n = %{desk() | saved: saved}
+    # They are announced in any order.
+    n =
+      Enum.reduce(
+        [1, 3, 2],
+        n,
+        &go(
+          &2,
+          {:new, &1 + 10,
+           %{identifier: "w#{&1}", title: "", app_id: "", parent: nil, hints: {0, 0, 0, 0}}}
+        )
+      )
+
+    assert Enum.map(n.stack, &(&1 - 10)) == s.stack
+    assert Enum.map(n.mru, &(&1 - 10)) == s.mru
+    assert n.focus - 10 == s.focus
+
+    for i <- 1..3,
+        k <- [:rect, :mode, :hidden, :restore],
+        do: assert(n.windows[i + 10][k] == s.windows[i][k])
+  end
+
+  defp at(s, id), do: s.windows[id].rect
+
+  test "snapping: half, quarter, half again, and back" do
+    s = desk() |> add(1)
+    was = at(s, 1)
+    s = key(s, {:snap, :left})
+    assert at(s, 1) == {4, 34, 492, 762}
+    s = key(s, {:snap, :up})
+    assert at(s, 1) == {4, 34, 492, 377}
+    s = key(s, {:snap, :right})
+    assert at(s, 1) == {4, 34, 992, 377}
+    s = key(s, {:snap, :down})
+    assert {at(s, 1), s.windows[1].want} == {was, {200, 100}}
+  end
+
+  test "a snapped terminal that rounds its size stays against the edge" do
+    s = desk() |> add(1) |> key({:snap, :right}) |> go({:size, 1, 480, 750})
+    assert at(s, 1) == {516, 34, 480, 750}
+    # The bar goes away: it fills the half again.
+    s = go(s, {:output, 1, {0, 0, 1000, 800}, {0, 0, 1000, 800}})
+    assert at(s, 1) == {504, 4, 492, 792}
+  end
+
+  test "dragging a snapped window gives it its old size back" do
+    s =
+      desk()
+      |> add(1)
+      |> key({:snap, :left})
+      |> go([{:pointer, 100, 35}, {:grab, :move}, {:op_delta, 50, 50}])
+
+    assert {_, _, 200, 100} = at(s, 1)
+    assert s.windows[1].snap == {nil, nil}
+  end
+
+  test "focus by direction, and by name" do
+    s = three()
+
+    {:ok, s} =
+      Policy.plan(s, [
+        {:place, 1, {10, 40, 200, 100}},
+        {:place, 2, {500, 40, 200, 100}},
+        {:place, 3, {500, 500, 200, 100}},
+        {:focus, 1}
+      ])
+
+    assert (s = key(s, {:focus, :right})).focus == 2
+    assert (s = key(s, {:focus, :down})).focus == 3
+    assert key(s, {:focus, :down}).focus == 3
+    assert (s |> key({:focus, :up}) |> key({:focus, :left})).focus == 1
+
+    s = s |> go([{:title, 1, "Firefox"}, {:title, 2, "firefox two"}])
+    assert (s = key(s, {:find, "fireFOX"})).focus == 2
+    assert (s = key(s, {:find, "firefox"})).focus == 1
+    assert key(s, {:find, "firefox"}).focus == 2
+    assert {_, [{:spawn, "emacs"}]} = run(s, [{:key, {:find, "emacs", "emacs"}}])
+    assert {_, []} = run(s, [{:key, {:find, "emacs"}}])
+  end
+
+  test "undo goes back a step at a time, and skips clicks that moved nothing" do
+    s = three()
+    start = Map.new(s.windows, fn {id, w} -> {id, w.rect} end)
+    s = s |> key({:snap, :left}) |> go([{:border_press, 3, 1, @right}, :op_release])
+
+    {:ok, s} =
+      Policy.plan(
+        s,
+        for({id, n} <- [{1, 0}, {2, 1}, {3, 2}], do: {:place, id, {n * 100, 40, 100, 100}})
+      )
+
+    s = key(s, :hide)
+    s = key(s, :undo)
+    refute s.windows[3].hidden
+    s = key(s, :undo)
+    assert at(s, 3) == {4, 34, 492, 762} and at(s, 1) == start[1]
+    s = key(s, :undo)
+    assert Map.new(s.windows, fn {id, w} -> {id, w.rect} end) == start
+    assert key(s, :undo).windows == s.windows
+    # A window closed in between is no trouble.
+    s = s |> key(:maximize) |> go({:closed, 3}) |> key(:undo)
+    assert at(s, 1) == start[1]
+  end
+
+  test "a plan with anything wrong in it changes nothing" do
+    s = three()
+    good = {:place, 1, {10, 40, 200, 100}}
+
+    for bad <- [
+          {:close, 1},
+          {:spawn, "x"},
+          {:place, 9, {0, 40, 100, 100}},
+          {:place, 1, {5000, 0, 100, 100}},
+          {:place, 1, {0, 0, 1, 1}},
+          {:place, 1, {0.5, 0, 100, 100}},
+          {:focus, nil},
+          :x
+        ] do
+      assert {:error, reason} = Policy.plan(s, [good, bad])
+      assert is_binary(reason)
+    end
+
+    assert {:error, _} = Policy.plan(s, :x)
+    assert [%{id: 3, focused: true}, %{id: 2}, %{id: 1}] = Policy.desktop(s).windows
+  end
+
+  test "a program can pick the window" do
+    s = three() |> go({:title, 2, "a\tb\nc"})
+    assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
+    assert list == "3\tx\tw3\n2\tx\ta b c\n1\tx\tw1"
+    assert {_, []} = run(desk(), [{:key, {:pick_with, "x"}}])
+    assert key(s, {:activate, 99}) == s
+  end
+
+  test "the list of shortcuts" do
+    config =
+      Rill.Config.merge(Rill.Config.defaults(), %{
+        keys: %{"super+t" => :terminal, "super+space" => {:spawn, "x y"}, "mute" => {:spawn, "z"}},
+        help: %{"super+space" => "Launcher"}
+      })
+
+    rows = Rill.Help.rows(config)
+    assert {"Super+Return, Super+T", "Terminal"} in rows
+    assert {"Super+arrows", "Focus the window that way"} in rows
+    assert {"Super+Shift+Left/Right", "To another monitor"} in rows
+    assert {"Super+/, Super+?", "This list"} in rows
+    assert {"Super+Space", "Launcher"} in rows
+    refute Enum.any?(rows, fn {keys, _} -> keys =~ ~r/mute|backtab/i end)
+    assert length(Rill.Help.lines(config, 100)) == length(rows)
+    assert length(Rill.Help.lines(config, 10)) <= 10
+
+    s = three() |> key(:help)
+    {_, y, _, h} = s.menu.rect
+    assert y >= 30 and y + h <= 800
+    assert key(s, :help).menu == nil
+    assert go(s, {:desktop, :press, @left, {500, 400}}).menu == nil
+    # Another shortcut closes it and does its work.
+    assert %{menu: nil, focus: 2} = s |> key(:hide)
+    assert (s |> go({:locked, true}) |> key(:help)).menu == nil
+  end
+
+  test "older state gets the fields newer code needs" do
+    s = three()
+
+    old = %{
+      Map.delete(s, :history)
+      | windows: Map.new(s.windows, fn {id, w} -> {id, Map.drop(w, [:snap, :glide])} end)
+    }
+
+    assert Policy.migrate(old) == s |> Map.put(:history, [])
+  end
+
+  test "random events never crash it or lose track of a window" do
+    :rand.seed(:exsss, {1, 2, 3})
+    config = Rill.Config.defaults()
+    actions = Map.values(config.keys) ++ [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide]
+    pick = &Enum.random/1
+    at = fn -> {:rand.uniform(1100) - 50, :rand.uniform(900) - 50} end
+
+    for _ <- 1..60 do
+      Enum.reduce(1..150, desk(), fn n, s ->
+        id = pick.([0 | Map.keys(s.windows)])
+
+        event =
+          pick.([
+            {:new, n,
+             %{
+               identifier: "i#{n}",
+               title: "t",
+               app_id: nil,
+               parent: pick.([nil, id]),
+               hints: {0, 0, 0, 0}
+             }},
+            {:size, id, :rand.uniform(500), :rand.uniform(500)},
+            {:closed, id},
+            {:parent, id, pick.([nil | Map.keys(s.windows)])},
+            {:interact, id},
+            {:key, pick.(actions)},
+            {:key, pick.(actions)},
+            {:key, pick.([:undo, :help, {:find, "t"}, {:snap, :left}, {:snap, :down}])},
+            {:mods, pick.([0, 8])},
+            {:border_press, id, pick.([1, 5, 10]), pick.([@left, @right])},
+            {:op_delta, :rand.uniform(200) - 100, :rand.uniform(200) - 100},
+            :op_release,
+            {:grab, pick.([:move, :resize])},
+            {:desktop, pick.([:press, :release, :motion]), pick.([@left, @right]), at.()},
+            {:request, id,
+             pick.([
+               :maximize,
+               :unmaximize,
+               :minimize,
+               {:fullscreen, nil},
+               :exit_fullscreen,
+               :move,
+               {:resize, 5}
+             ])},
+            {:output, 2, {1000, 0, 800, 600}, {1000, 0, 800, 600}},
+            {:output_gone, 2},
+            {:locked, pick.([true, false])}
+          ])
+
+        s =
+          case event do
+            {:closed, 0} -> s
+            {:border_press, 0, _, _} -> s
+            # Its parent cannot be itself.
+            {:parent, i, i} -> s
+            e -> go(s, e)
+          end
+
+        ids = s.windows |> Map.keys() |> Enum.sort()
+        assert Enum.sort(s.stack) == ids, inspect(event)
+        assert Enum.sort(s.mru) == ids, inspect(event)
+
+        assert s.focus == nil or (s.windows[s.focus] && not s.windows[s.focus].hidden),
+               inspect(event)
+
+        Policy.snapshot(s)
+        s
+      end)
+    end
+  end
+end

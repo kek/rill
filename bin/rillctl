@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs Elixir inside the running window manager:
+#   rillctl reload            compile and load changed code
+#   rillctl rollback          back to the code before that
+#   rillctl 'action(:menu)'   anything in Rill.WM, or any other Elixir
+#   rillctl                   read code from a prompt, a line at a time
+[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit; }
+exec elixir "$(dirname "$(readlink -f "$0")")/rillctl.exs" "$@"
