@@ -904,9 +904,8 @@ defmodule Rill.Policy do
     win = s.windows[id]
 
     if win.rect do
-      {ox, oy, ow, oh} = usable_at(s, center(win.rect))
-      b = s.config.border
-      rect = {ox + b, oy + b, ow - 2 * b, oh - 2 * b}
+      # Edge to edge: it has no border then.
+      rect = usable_at(s, center(win.rect))
       restore = win.restore || win.rect
 
       put(s, %{
@@ -1165,7 +1164,7 @@ defmodule Rill.Policy do
           glide: win.glide,
           output: win.output,
           hidden: win.hidden,
-          border: s.config.border,
+          border: if(win.mode == :maximized, do: 0, else: s.config.border),
           color: color
         }
       end

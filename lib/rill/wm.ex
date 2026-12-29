@@ -939,7 +939,7 @@ defmodule Rill.WM do
       clip = if clip == {0, 0, sw, sh}, do: {0, 0, 0, 0}, else: clip
 
       shown = reveal > 0
-      {s, w} = if shown and v.mode != :fullscreen, do: decorate(s, w), else: {s, w}
+      {s, w} = if shown and v.mode != :fullscreen, do: decorate(s, w, v), else: {s, w}
       m = v.border
       color = Anim.value(w.color, now)
 
@@ -985,9 +985,10 @@ defmodule Rill.WM do
   # An invisible ring over the border, which gets the clicks and the cursor.
   defp reach(s), do: s.config.border + s.config.grab
 
-  defp decorate(s, w) do
+  defp decorate(s, w, v) do
     {sw, sh} = w.size
-    m = reach(s)
+    # Nothing to take hold of on a maximized window.
+    m = if v.mode == :maximized, do: 0, else: reach(s)
 
     {s, deco} =
       if w.deco do

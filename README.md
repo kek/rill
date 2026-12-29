@@ -7,6 +7,7 @@ made to be rewritten while it runs.
 - Windows have a thin border and nothing else. Drag it with the **left** button to
   resize, with the **right** to move. Super with either button does the same from
   anywhere in a window.
+- A maximized window has no border and fills the screen up to the bar.
 - **Right-click the desktop** for the menu. Choose an action, then click the window
   it is for. *New* lets you sweep out where the terminal goes; a plain click leaves
   the place to rill. Hidden windows are listed at the bottom.

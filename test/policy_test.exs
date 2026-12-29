@@ -124,13 +124,16 @@ defmodule Rill.PolicyTest do
     assert {s.windows[1].rect, s.op} == {{x + 30, y + 40, w, h}, nil}
   end
 
-  test "maximize leaves room for the bar and border, and goes back" do
+  test "maximize fills all but the bar, without a border, and goes back" do
     s = desk() |> add(1)
     was = s.windows[1].rect
+    border = fn s -> hd(Policy.view(s).windows).border end
+    assert border.(s) == 4
     s = key(s, :maximize)
-    assert s.windows[1].rect == {4, 34, 992, 762}
+    assert {s.windows[1].rect, border.(s)} == {{0, 30, 1000, 770}, 0}
     s = s |> go({:size, 1, 990, 760}) |> key(:fullscreen) |> key(:fullscreen)
     assert {s.windows[1].mode, s.windows[1].rect} == {:normal, was}
+    assert border.(s) == 4
   end
 
   test "dragging a maximized window restores it under the pointer" do
@@ -210,7 +213,7 @@ defmodule Rill.PolicyTest do
     f = s |> key(:fullscreen) |> go({:output_gone, 2})
     assert f.windows[1].mode == :normal and elem(f.windows[1].rect, 0) + 200 <= 1000
     m = s |> key(:maximize) |> go({:output_gone, 2})
-    assert m.windows[1].rect == {4, 34, 992, 762}
+    assert m.windows[1].rect == {0, 30, 1000, 770}
     r = key(m, :maximize)
     assert elem(r.windows[1].rect, 0) + 200 <= 1000
   end

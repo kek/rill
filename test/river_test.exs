@@ -118,12 +118,24 @@ defmodule Rill.RiverKeysTest do
 
     chord(s, [:super, :f])
     wait(fn -> window(s, "one").mode == :maximized end)
-    assert window(s, "one").rect == {6, 6, 1268, 708}
+    assert window(s, "one").rect == {0, 0, 1280, 720}
+    # Neither a border nor the strip around it that can be dragged.
+    sent = fn ->
+      get(
+        s,
+        "Rill.WM |> :sys.get_state() |> then(& &1.windows[#{one}]) |> then(&{elem(&1.sent.border, 0), elem(&1.deco.sent, 2)})"
+      )
+    end
+
+    wait(fn -> sent.() == {0, 0} end)
+    wait(fn -> get(s, "is_tuple(:sys.get_state(Rill.WM).windows[#{one}].box)") end)
+    shot(s, "maximized")
 
     chord(s, [:super, :shift, :f])
     wait(fn -> window(s, "one").mode == :fullscreen end)
     chord(s, [:super, :shift, :f])
     wait(fn -> window(s, "one").mode == :normal end)
+    wait(fn -> sent.() == {6, 14} end)
 
     # Snapping, focus by direction, and undo.
     was = window(s, "one").rect
