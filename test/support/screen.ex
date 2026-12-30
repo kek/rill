@@ -70,6 +70,8 @@ defmodule Rill.Test.Screen do
       {~c"WLR_HEADLESS_OUTPUTS", to_charlist(outputs)},
       {~c"WLR_LIBINPUT_NO_DEVICES", ~c"1"},
       {~c"WAYLAND_DISPLAY", false},
+      # Or it would show notifications on the desktop of whoever runs the tests.
+      {~c"DBUS_SESSION_BUS_ADDRESS", false},
       {~c"DISPLAY", false}
     ]
 

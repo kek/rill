@@ -127,9 +127,14 @@ defmodule Rill.Reload do
     end
   end
 
+  # With busctl, which comes with systemd; notify-send is often not installed.
   defp notify(text) do
-    if path = System.find_executable("notify-send"),
-      do: spawn(fn -> System.cmd(path, ["rill", text], stderr_to_stdout: true) end)
+    to = ~w(org.freedesktop.Notifications /org/freedesktop/Notifications)
+    call = to ++ ~w(org.freedesktop.Notifications Notify susssasa{sv}i)
+    args = ["--user", "call", "--"] ++ call ++ ["rill", "0", "", "rill", text, "0", "0", "8000"]
+
+    if path = System.find_executable("busctl"),
+      do: spawn(fn -> System.cmd(path, args, stderr_to_stdout: true) end)
   end
 
   defp now, do: System.monotonic_time(:millisecond)
