@@ -26,7 +26,11 @@ defmodule Slussen.Config do
         menu_fg: 0x000000,
         menu_hover: 0x448844,
         menu_hover_fg: 0xEAFFEA,
-        menu_border: 0x88CC88
+        menu_border: 0x88CC88,
+        # The row of windows while Alt+Tab is held: see-through, on dark.
+        switcher_bg: 0x4A4A4A,
+        switcher_fg: 0xFFFFFF,
+        switcher_edge: 0x808080
       },
       keys: %{
         "super+return" => :terminal,

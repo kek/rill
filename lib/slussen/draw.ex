@@ -34,7 +34,8 @@ defmodule Slussen.Draw do
 
             label when text_y in 0..(ch - 1)//1 ->
               pad = min(cw, inner)
-              max_chars = max(div(inner - 2 * pad, cw), 0)
+              # Rounding can have taken a little of the space on the right.
+              max_chars = max(div(inner - pad, cw), 0)
               text = label |> String.to_charlist() |> Enum.take(max_chars)
               bits = Slussen.Font.row(text, ch, text_y)
               glyphs = for <<b::1 <- bits>>, into: <<>>, do: if(b == 1, do: fg, else: bg)
@@ -49,6 +50,17 @@ defmodule Slussen.Draw do
       end
 
     IO.iodata_to_binary([List.duplicate(line, border), body, List.duplicate(line, border)])
+  end
+
+  @doc "One line of text in the middle of `w` x `h` physical pixels, on nothing."
+  def title(text, w, h, size, rgb) do
+    <<r, g, b>> = <<rgb::24>>
+
+    for row <- Slussen.Serif.rows(text, size, w, h), {n, cover} <- row, into: <<>> do
+      # The colour is premultiplied.
+      [r, g, b] = for c <- [r, g, b], do: div(c * cover + 127, 255)
+      :binary.copy(<<Bitwise.bsl(cover, 24) + r * 0x10000 + g * 0x100 + b::native-32>>, n)
+    end
   end
 
   defp pixel(rgb), do: <<0xFF000000 + rgb::native-32>>

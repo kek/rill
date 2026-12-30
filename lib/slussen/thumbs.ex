@@ -1,9 +1,9 @@
 defmodule Slussen.Thumbs do
   @moduledoc """
-  Pictures of windows, for the overview. River copies each window into memory
+  Pictures of windows, for the overview and Alt+Tab. River copies each window into memory
   that it then shows scaled down, so the pixels never pass through slussen.
 
-  Kept in the runtime's state under `:thumbs`, only while the overview is open:
+  Kept in the runtime's state under `:thumbs`, only while one of them is open:
   `%{list, handles: %{obj => identifier}, shots: %{identifier => shot}}`.
   """
 

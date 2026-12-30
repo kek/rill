@@ -56,7 +56,9 @@ defmodule Slussen.PolicyTest do
   test "holding alt walks the order without changing it" do
     s = three() |> key({:cycle, 1}) |> key({:cycle, 1})
     assert {s.focus, s.mru, s.stack} == {3, [3, 2, 1], [3, 2, 1]}
-    assert List.last(Policy.view(s).windows).id == 1
+    # Only the pictures show what is chosen; the windows stay as they are.
+    assert Policy.view(s).switcher.selected == 1
+    assert Enum.map(Policy.view(s).windows, & &1.id) == [1, 2, 3]
     # Another modifier changing is not letting go of alt.
     s = go(s, {:mods, 8})
     assert s.switcher
@@ -413,6 +415,115 @@ defmodule Slussen.PolicyTest do
     end
   end
 
+  test "the row of pictures fits, and always has the chosen one" do
+    :rand.seed(:exsss, {1, 2, 3})
+    {ax, ay, aw, ah} = area = {100, 30, 1000, 770}
+
+    for n <- 1..25, chosen <- 0..(n - 1) do
+      windows =
+        for id <- 0..(n - 1), do: {id, {0, 0, 60 + :rand.uniform(1900), 60 + :rand.uniform(1200)}}
+
+      {{rx, ry, rw, rh}, row} = Slussen.Overview.row(windows, chosen, area, 40, 30)
+      assert rx >= ax + 39 and rx + rw <= ax + aw - 39 and ry >= ay and ry + rh <= ay + ah
+      assert is_map_key(row, chosen)
+      assert map_size(row) == min(n, 5)
+      # In order, next to each other.
+      assert Map.keys(row) == Enum.to_list(Enum.min(Map.keys(row))..Enum.max(Map.keys(row)))
+
+      cells =
+        for {_, {{x, y, w, h}, {tx, ty, wide}}} <- Enum.sort(row) do
+          assert x >= tx - 1 and x + w <= tx + wide + 2 and y + h == ty
+          assert tx >= ax and tx + wide <= ax + aw and y >= ay and ty + 30 <= ay + ah
+          {tx, tx + wide}
+        end
+
+      for [{_, a}, {b, _}] <- Enum.chunk_every(cells, 2, 1, :discard), do: assert(a < b)
+    end
+  end
+
+  test "a title is drawn whole at every scale" do
+    colors = Slussen.Config.defaults().colors
+    text = "README.md - slussen"
+
+    for scale <- [1.0, 1.25, 1.5, 1.75, 2.0], border = 2 do
+      {cw, ch} = Slussen.Font.cell(18 * scale)
+      m = %{char: cw / scale, row: ceil(ch / scale) + 6, border: border, font: 18}
+      {w, h} = {ceil((String.length(text) + 2) * m.char) + 2 * border, m.row + 2 * border}
+      {pw, ph} = {round(w * scale), round(h * scale)}
+      draw = &Slussen.Draw.menu(%{items: [&1], hover: nil}, pw, ph, scale, colors, m)
+      assert byte_size(draw.(text)) == pw * ph * 4
+      # So the last letter makes a difference.
+      assert draw.(text) != draw.(String.slice(text, 0..-2//1))
+    end
+  end
+
+  test "every outline in the fonts is closed" do
+    for file <- Path.wildcard("priv/font/*.ttf"),
+        font = Slussen.TTF.open(File.read!(file)),
+        code <- [0 | Map.keys(font.map)] do
+      {advance, lines} = Slussen.TTF.glyph(font, code)
+      assert advance >= 0
+      # As much up as down, or the rest of the row would be filled a little.
+      assert abs(for {_, a, _, b} <- lines, reduce: 0, do: (sum -> sum + b - a)) < 1.0e-6
+    end
+  end
+
+  test "titles in Noto Serif" do
+    alias Slussen.Serif
+    filled = fn rows -> for r <- rows, {n, c} <- r, reduce: 0, do: (sum -> sum + n * c / 255) end
+    assert Serif.width("iiii", 28) < Serif.width("mmmm", 28) / 2
+    # Letters, marks, other alphabets, and what terminals put in their titles.
+    for text <- ["l", "Åå", "é", "Ж", "λ", "✳", "⠂", "●", "→"] do
+      rows = Serif.rows(text, 28, 100, 49)
+      assert length(rows) == 49
+      assert Enum.all?(rows, fn r -> r |> Enum.map(&elem(&1, 0)) |> Enum.sum() == 100 end)
+      assert filled.(rows) > 3, text
+    end
+
+    # Invisible.
+    assert Serif.rows("\uFE0F", 28, 100, 49) == Serif.rows("", 28, 100, 49)
+    # Too long: cut off with dots, inside its space.
+    long = String.duplicate("long ", 30)
+
+    assert Serif.rows(long, 28, 100, 49) !=
+             Serif.rows(long, 28, 100, 49) |> Enum.map(fn _ -> [{100, 0}] end)
+
+    assert Enum.all?(Serif.rows(long, 28, 100, 49), fn r -> elem(List.last(r), 1) == 0 end)
+    pixels = Slussen.Draw.title(long, 100, 49, 28, 0xFFFFFF)
+    assert byte_size(pixels) == 100 * 49 * 4
+    # Never a colour stronger than its coverage.
+    for <<p::native-32 <- pixels>>, <<a, r, g, b>> = <<p::32>>, do: assert(Enum.max([r, g, b]) <= a)
+  end
+
+  test "the row while switching: titles, hidden windows, arrows" do
+    s = desk() |> add(1, title: String.duplicate("long ", 30)) |> add(2) |> add(3) |> key(:hide)
+    assert Policy.view(s).switcher == nil
+    s = key(s, {:cycle, 1})
+    %{switcher: v, list: nil, keys: :modal} = Policy.view(s)
+    assert v.selected == 1
+    # The hidden one too.
+    assert Map.keys(v.slots) == [1, 2, 3]
+    assert v.slots[1].title =~ ~r/^long long/
+
+    for {_, %{rect: {x, y, w, h}, title_rect: {tx, ty, tw, th}}} <- v.slots do
+      assert ty >= y + h and ty + th <= 800
+      assert abs(x + w / 2 - tx - tw / 2) <= 2
+    end
+
+    s = key(s, {:select_side, 1})
+    assert Policy.view(s).switcher.selected == 3
+    assert %{focus: 3, windows: %{3 => %{hidden: false}}} = go(s, {:mods, 0})
+    assert Policy.view(key(s, {:select_side, -1})).switcher.selected == 1
+    # One that has no size yet.
+    n =
+      go(
+        desk() |> add(1),
+        {:new, 2, %{identifier: "n", title: nil, app_id: nil, parent: nil, hints: {0, 0, 0, 0}}}
+      )
+
+    assert map_size(Policy.view(key(n, {:cycle, 1})).switcher.slots) == 2
+  end
+
   test "choosing in the overview" do
     {:ok, s} =
       Policy.plan(three(), [
@@ -561,6 +672,7 @@ defmodule Slussen.PolicyTest do
              pick.([
                :undo,
                :overview,
+               {:cycle, 1},
                :help,
                :resize_mode,
                :move_mode,

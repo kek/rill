@@ -404,6 +404,7 @@ defmodule Slussen.Policy do
   def action(%{menu: %{hover: i}} = s, :accept) when i != nil,
     do: choose(%{s | menu: nil}, elem(Enum.at(s.menu.items, i), 1))
 
+  def action(%{switcher: %{}} = s, {:select_side, d}), do: action(s, {:cycle, d})
   def action(s, {:select, _}), do: {s, []}
   def action(s, {:select_side, _}), do: {s, []}
   def action(s, :accept), do: {if(s.switcher, do: commit(s), else: s), []}
@@ -626,10 +627,15 @@ defmodule Slussen.Policy do
   end
 
   defp label(win) do
-    text = if win.title == "", do: win.app_id, else: win.title
-    text = if text == "", do: "(untitled)", else: text
-    if String.length(text) > 48, do: String.slice(text, 0, 47) <> "…", else: text
+    win |> title() |> shorten(48)
   end
+
+  defp title(%{title: "", app_id: ""}), do: "(untitled)"
+  defp title(%{title: "", app_id: app_id}), do: app_id
+  defp title(%{title: title}), do: title
+
+  defp shorten(text, n),
+    do: if(String.length(text) > n, do: String.slice(text, 0, n - 1) <> "…", else: text)
 
   ## Focus, stacking and the switcher
 
@@ -735,6 +741,31 @@ defmodule Slussen.Policy do
 
   ## The overview
 
+  defp full_rect(s, win) do
+    full = if win.mode == :fullscreen, do: s.outputs[win.output]
+    # One that has just opened may not have a size yet.
+    if full, do: full.rect, else: win.rect || {0, 0, 800, 600}
+  end
+
+  # While switching with Alt+Tab: a row of pictures, each with its title below.
+  defp row(%{switcher: %{order: order, index: index}} = s) do
+    m = s.metrics
+    space = s.config.border + div(m.row, 3)
+    {_, high} = menu_size(s, [{"", nil}])
+    windows = for id <- order, do: {id, full_rect(s, s.windows[id])}
+    area = usable_at(s, s.pointer)
+    {rect, row} = Slussen.Overview.row(windows, index, area, 2 * m.row, space + high)
+
+    slots =
+      Map.new(row, fn {id, {rect, {x, y, wide}}} ->
+        # Made to fit when it is drawn, with a font whose letters differ in width.
+        text = shorten(title(s.windows[id]), 200)
+        {id, %{rect: rect, title: text, title_rect: {x, y + space, wide, high}}}
+      end)
+
+    %{rect: grow(rect, m.row), slots: slots, selected: Enum.at(order, index)}
+  end
+
   # Each window on its own monitor, about where it is.
   defp slots(s) do
     s.windows
@@ -742,8 +773,7 @@ defmodule Slussen.Policy do
     |> Enum.group_by(
       fn {_, w} -> if w.mode == :fullscreen, do: w.output, else: output_at(s, center(w.rect)) end,
       fn {id, w} ->
-        full = if w.mode == :fullscreen, do: s.outputs[w.output]
-        {id, if(full, do: full.rect, else: w.rect)}
+        {id, full_rect(s, w)}
       end
     )
     |> Enum.reduce(%{}, fn {out, windows}, slots ->
@@ -1210,14 +1240,12 @@ defmodule Slussen.Policy do
   ## What the screen should look like
 
   def view(s) do
-    selected = s.switcher && Enum.at(s.switcher.order, s.switcher.index)
     c = s.config.colors
 
     windows =
       for id <- Enum.reverse(s.stack), win = s.windows[id] do
         color =
           cond do
-            id == selected -> c.selected
             match?(%{op: %{was: _, id: ^id}}, s) -> c.selected
             id == s.focus -> c.focused
             true -> c.unfocused
@@ -1237,17 +1265,15 @@ defmodule Slussen.Policy do
         }
       end
 
-    # The one Alt+Tab is on shows above the others while choosing.
-    {top, rest} = Enum.split_with(windows, &(&1.id == selected))
-
     %{
-      windows: rest ++ top,
+      windows: windows,
       focus: s.focus,
       focus_seq: s.focus_seq,
       op: s.op && Map.take(s.op, [:kind, :id, :edges]),
       # Takes every click while a menu is open or a window is being picked.
       desktop: if(s.menu || s.pick || s.overview, do: :top, else: :bottom),
       overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
+      switcher: if(s.switcher, do: row(s)),
       cursor: if(s.pick, do: :crosshair, else: :default),
       list: list(s),
       outline: with({:new, from} <- s.pick, do: sweep(from, s.pointer), else: (_ -> nil)),
@@ -1264,14 +1290,6 @@ defmodule Slussen.Policy do
 
   defp list(%{menu: %{} = m}),
     do: %{kind: :menu, items: Enum.map(m.items, &elem(&1, 0)), hover: m.hover, rect: m.rect}
-
-  defp list(%{switcher: %{order: order, index: i}} = s) do
-    items = for id <- order, do: {label(s.windows[id]), id}
-    {w, h} = menu_size(s, items)
-    {ox, oy, ow, oh} = usable_at(s, s.pointer)
-    rect = {ox + div(ow - w, 2), oy + max(div(oh - h, 2), 0), w, h}
-    %{kind: :switcher, items: Enum.map(items, &elem(&1, 0)), hover: i, rect: rect}
-  end
 
   # The title of the chosen window in the overview, below it.
   defp list(%{overview: %{selected: id}} = s) do

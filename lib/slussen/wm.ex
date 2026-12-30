@@ -40,6 +40,8 @@ defmodule Slussen.WM do
   }
   # Only in a patched river: says when a program wants a window of its own in front.
   @activation "river_xdg_activation_v1"
+  # Alt+Tab shows pictures only when Alt is held this long, in milliseconds.
+  @hold 120
   @modal %{
     "escape" => :cancel,
     "return" => :accept,
@@ -108,7 +110,10 @@ defmodule Slussen.WM do
       ghost: nil,
       list_alpha: 1.0,
       frame: false,
-      snapshot: nil
+      snapshot: nil,
+      # The pictures that are shown, and since when Alt+Tab has been held.
+      thumbs: nil,
+      held_since: nil
     }
 
     {:ok, s, {:continue, :read}}
@@ -945,7 +950,7 @@ defmodule Slussen.WM do
     now = now()
     s = track(s, now)
     # First, so that a window goes in the same frame as its picture comes.
-    s = overview(s, now)
+    s = s |> switching(now) |> overview(now)
     s = Enum.reduce(s.view.windows, s, &render_window(&1, &2, now))
     s = s |> render_ui(now) |> stacking() |> cursor()
 
@@ -954,7 +959,7 @@ defmodule Slussen.WM do
         Enum.any?(s.windows, fn {_, w} ->
           Enum.any?([w.box, w.reveal, w.color], &Anim.running?/1)
         end) or
-        s.ghost != nil or Anim.running?(s.list_alpha)
+        s.ghost != nil or waiting?(s) or Anim.running?(s.list_alpha)
 
     if moving? and not s.frame do
       Process.send_after(self(), :frame, max(1, trunc(1000 / s.refresh)))
@@ -1101,8 +1106,10 @@ defmodule Slussen.WM do
   defp stacking(s) do
     windows = for v <- s.view.windows, is_map_key(s.windows, v.id), do: {:window, v.id}
 
-    small = for id <- pictures(s), part <- [:edge, :thumb], do: {part, id}
-    small = if small == [], do: [], else: [:shade | small]
+    parts = if switching?(s), do: [:edge, :thumb, :title], else: [:edge, :thumb]
+    small = for id <- pictures(s), part <- parts, do: {part, id}
+    back = if switching?(s), do: [:shade, :panel], else: [:shade]
+    small = if small == [], do: [], else: back ++ small
 
     order =
       if s.view.desktop == :top,
@@ -1181,31 +1188,31 @@ defmodule Slussen.WM do
             else: s
 
         s = %{s | list_alpha: Anim.settle(s.list_alpha, now)}
-        alpha = Anim.value(s.list_alpha, now)
-        content = {list.items, list.hover, list.rect, s.scale, s.config.colors}
-        sent = s.ui.list.sent
-        {_, _, w, h} = list.rect
+        ui_text(s, :list, list, Anim.value(s.list_alpha, now))
+    end
+  end
 
-        cond do
-          sent == nil or sent.content != content ->
-            {pw, ph} = {round(w * s.scale), round(h * s.scale)}
-            pixels = Slussen.Draw.menu(list, pw, ph, s.scale, s.config.colors, s.p.metrics)
-            {s, buffer} = shm_buffer(s, pixels, pw, ph)
+  # Drawn again only when what it says changes, not when it moves or fades.
+  defp ui_text(s, key, list, alpha) do
+    {_, _, w, h} = list.rect
+    content = {list.items, list.hover, {w, h}, s.scale, s.config.colors}
+    wanted = %{rect: list.rect, content: content, alpha: alpha}
+    draw = &Slussen.Draw.menu(list, &1, &2, s.scale, s.config.colors, s.p.metrics)
+    ui_drawn(s, key, wanted, draw)
+  end
 
-            ui_commit(
-              s,
-              :list,
-              %{rect: list.rect, content: content, alpha: alpha},
-              buffer,
-              {pw, ph}
-            )
+  defp ui_drawn(s, key, %{rect: {_, _, w, h}, content: content} = wanted, draw) do
+    case s.ui[key].sent do
+      ^wanted ->
+        s
 
-          sent.alpha != alpha ->
-            ui_commit(s, :list, %{sent | alpha: alpha}, nil, nil)
+      %{content: ^content} ->
+        ui_commit(s, key, wanted, nil, nil)
 
-          true ->
-            s
-        end
+      _ ->
+        {pw, ph} = {round(w * s.scale), round(h * s.scale)}
+        {s, buffer} = shm_buffer(s, draw.(pw, ph), pw, ph)
+        ui_commit(s, key, wanted, buffer, {pw, ph})
     end
   end
 
@@ -1217,6 +1224,8 @@ defmodule Slussen.WM do
 
   defp pictures(_), do: []
 
+  # While switching, the windows stay where they are behind the pictures.
+  defp pictured?(%{thumbs: %{kind: :switcher}}, _), do: false
   defp pictured?(%{thumbs: %{boxes: boxes}}, id), do: is_map_key(boxes, id)
   defp pictured?(_, _), do: false
 
@@ -1227,9 +1236,11 @@ defmodule Slussen.WM do
       {nil, nil} ->
         s
 
+      {_, %{kind: :switcher}} ->
+        s
+
       {%{}, nil} ->
-        {conn, t} = Thumbs.start(s.conn, s.registry, s.globals)
-        overview(Map.put(%{s | conn: conn}, :thumbs, %{t: t, boxes: %{}}), now)
+        s |> start_pictures(:overview) |> overview(now)
 
       {_, o} ->
         s = Enum.reduce(s.view.windows, s, &place_picture(&1, &2, want, now))
@@ -1239,6 +1250,85 @@ defmodule Slussen.WM do
           do: end_overview(s),
           else: ui_solid(ensure_ui(s, :shade), :shade, desktop_rect(s), {0, 0, 0, 255}, shade(want))
     end
+  end
+
+  defp start_pictures(s, kind) do
+    {conn, t} = Thumbs.start(s.conn, s.registry, s.globals)
+    Map.put(%{s | conn: conn}, :thumbs, %{kind: kind, t: t, boxes: %{}})
+  end
+
+  ## Alt+Tab: a row of pictures over the windows
+
+  defp switching?(s), do: match?(%{kind: :switcher}, Map.get(s, :thumbs))
+  defp waiting?(s), do: Map.get(s, :held_since) != nil and not switching?(s)
+
+  defp switching(s, now) do
+    want = Map.get(s.view, :switcher)
+    since = Map.get(s, :held_since)
+
+    cond do
+      want == nil ->
+        s = Map.put(s, :held_since, nil)
+        if switching?(s), do: end_overview(s), else: s
+
+      since == nil ->
+        Map.put(s, :held_since, now)
+
+      switching?(s) ->
+        s = drop_pictures(s, Map.keys(s.thumbs.boxes) -- Map.keys(want.slots))
+        s = Enum.reduce(want.slots, s, &place_switch(&1, &2, want.selected, now))
+        s = Enum.reduce([:shade, :panel], s, &ensure_ui(&2, &1))
+
+        s
+        |> ui_solid(:shade, desktop_rect(s), {0, 0, 0, 255}, 0.3)
+        |> ui_solid(:panel, want.rect, rgba(s.config.colors.switcher_bg), 0.75)
+
+      now - since < @hold ->
+        s
+
+      true ->
+        # The overview may still be on its way out.
+        s = if Map.get(s, :thumbs), do: end_overview(s), else: s
+        s |> start_pictures(:switcher) |> switching(now)
+    end
+  end
+
+  defp place_switch({id, slot}, s, selected, now) do
+    w = s.windows[id]
+    old = Anim.settle(s.thumbs.boxes[id] || slot.rect, now)
+
+    box =
+      if Anim.target(old) == slot.rect,
+        do: old,
+        else: Anim.start(Anim.value(old, now), slot.rect, now, ms(s))
+
+    s = put_in(s.thumbs.boxes[id], box)
+    s = Enum.reduce([:edge, :thumb, :title], s, &ensure_ui(&2, {&1, id}))
+    {x, y, bw, bh} = rect = rounded(Anim.value(box, now))
+    c = s.config.colors
+    m = s.config.border
+    color = if id == selected, do: c.selected, else: c.switcher_edge
+    s = ui_solid(s, {:edge, id}, {x - m, y - m, bw + 2 * m, bh + 2 * m}, rgba(color), 1.0)
+    v = Enum.find(s.view.windows, &(&1.id == id))
+
+    # A plain card until its picture is there.
+    s =
+      case v && w && w.size && Thumbs.picture(s.thumbs.t, v.identifier) do
+        {buffer, size} -> ui_picture(s, {:thumb, id}, rect, buffer, size, w.size)
+        _ -> ui_solid(s, {:thumb, id}, rect, rgba(c.switcher_bg), 1.0)
+      end
+
+    {tx, ty, tw, th} = slot.title_rect
+    {gx, gy, _, _} = slot.rect
+    # It follows its picture when the row moves.
+    rect = {round(tx + x - gx), round(ty + y - gy), tw, th}
+    size = 0.9 * s.config.font * s.scale
+    content = {slot.title, {tw, th}, size, c.switcher_fg}
+    wanted = %{rect: rect, content: content, alpha: if(id == selected, do: 1.0, else: 0.8)}
+
+    ui_drawn(s, {:title, id}, wanted, fn w, h ->
+      Slussen.Draw.title(slot.title, w, h, size, c.switcher_fg)
+    end)
   end
 
   defp shade(nil), do: 0.0
@@ -1303,7 +1393,7 @@ defmodule Slussen.WM do
     {cw, ch} = {min(ww, pw), min(wh, ph)}
 
     s =
-      if s.ui[key].sent,
+      if match?(%{picture: _}, s.ui[key].sent),
         do: s,
         else: req(s, s.ui[key].viewport, :set_source, [pw - cw, ph - ch, cw, ch])
 
@@ -1317,12 +1407,13 @@ defmodule Slussen.WM do
   defp drop_pictures(s, ids) do
     Enum.reduce(ids, s, fn id, s ->
       {_, s} = pop_in(s.thumbs.boxes[id])
-      s |> ui_destroy({:edge, id}) |> ui_destroy({:thumb, id})
+      Enum.reduce([:edge, :thumb, :title], s, &ui_destroy(&2, {&1, id}))
     end)
   end
 
   defp end_overview(s) do
     s = s |> drop_pictures(Map.keys(s.thumbs.boxes)) |> ensure_ui(:shade) |> ui_hide(:shade)
+    s = s |> ui_destroy(:panel)
     %{s | conn: Thumbs.stop(s.conn, s.thumbs.t), thumbs: nil}
   end
 
@@ -1446,8 +1537,8 @@ defmodule Slussen.WM do
       create(s, s.g["wl_shm"], :create_pool, [:new, :prim_file.get_handle(file), byte_size(pixels)])
 
     :ok = :file.close(file)
-    # Format 1 is XRGB.
-    {s, buffer} = create(s, pool, :create_buffer, [:new, 0, w, h, w * 4, 1])
+    # Format 0 is ARGB.
+    {s, buffer} = create(s, pool, :create_buffer, [:new, 0, w, h, w * 4, 0])
     {req(put_in(s.buffers[buffer], true), pool, :destroy), buffer}
   end
 

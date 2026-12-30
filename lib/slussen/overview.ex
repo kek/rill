@@ -1,5 +1,5 @@
 defmodule Slussen.Overview do
-  @moduledoc "Where each window goes when all of them are shown at once. Pure."
+  @moduledoc "Where pictures of windows go, in the overview and while switching. Pure."
 
   @doc """
   `windows` is `[{id, rect}]`. Returns `%{id => rect}` within `area`: all at the
@@ -38,6 +38,41 @@ defmodule Slussen.Overview do
       end)
 
     places
+  end
+
+  @doc """
+  One row, in the order given, for `[{id, rect}]`. When not all fit it is the part
+  around number `chosen`. Returns the rect of it all, and `%{id => {rect, {x, y, width}}}`:
+  the picture, and the place of its title, which is `below` high.
+  """
+  def row(windows, chosen, {ax, ay, aw, ah}, gap, below) do
+    n = length(windows)
+    wide = ((aw - gap) / n - gap) |> max(0.15 * aw) |> min(0.3 * aw)
+    fits = trunc((aw - gap) / (wide + gap) + 0.001) |> max(1) |> min(n)
+    first = (chosen - div(fits, 2)) |> min(n - fits) |> max(0)
+
+    sizes =
+      for {_, {_, _, w, h}} <- windows do
+        scale = Enum.min([1.0, wide / w, 0.45 * ah / h])
+        {max(round(w * scale), 1), max(round(h * scale), 1)}
+      end
+
+    # The same for all of them, so that the row stays at one height.
+    tall = sizes |> Enum.map(&elem(&1, 1)) |> Enum.max()
+    left = ax + (aw - fits * wide - (fits - 1) * gap) / 2
+    top = round(ay + (ah - tall - below) / 2)
+
+    places =
+      for {{{id, _}, {w, h}}, i} <-
+            Enum.zip(windows, sizes) |> Enum.slice(first, fits) |> Enum.with_index(),
+          x = left + i * (wide + gap),
+          into: %{},
+          do:
+            {id,
+             {{round(x + (wide - w) / 2), top + tall - h, w, h},
+              {round(x), top + tall, trunc(wide)}}}
+
+    {{round(left), top, round(fits * wide + (fits - 1) * gap), tall + below}, places}
   end
 
   defp rows(windows, n) do

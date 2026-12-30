@@ -13,7 +13,8 @@ made to be rewritten while it runs.
   the place to slussen. Hidden windows are listed at the bottom.
 - **Alt+Tab** goes through windows, most recently used first. Nothing is decided
   until Alt is released, so a quick tap always goes back to the previous window.
-  Escape cancels.
+  Hold Alt to see them in a row, as pictures with titles; the left and right arrows
+  work there too. Escape cancels.
 
 | Keys | |
 |---|---|
@@ -96,4 +97,6 @@ Slussen is under the [MIT license](LICENSE). The protocol files in `priv/protoco
 carry their own notices.
 
 The menu font is [Terminus](https://terminus-font.sourceforge.net), under the
-license in `priv/font/OFL.TXT`.
+license in `priv/font/OFL.TXT`. Window titles while switching are in
+[Noto Serif](https://fonts.google.com/noto) and Noto Sans Symbols 2 (converted to
+TrueType and with fewer characters), under the same license in `priv/font/OFL-Noto.txt`.

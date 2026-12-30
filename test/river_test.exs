@@ -103,8 +103,21 @@ defmodule Slussen.RiverKeysTest do
     for _ <- 1..2, d <- [true, false], do: key(s, :tab, d)
     wait(fn -> get(s, "policy_state().switcher.index") == 2 end)
     assert focus.() == three
+    # Held long enough, there are pictures, and the windows stay.
+    state = fn code -> get(s, ":sys.get_state(Slussen.WM) |> then(& #{code})") end
+
+    wait(fn ->
+      state.(
+        "(&1.thumbs != nil and map_size(&1.thumbs.boxes) == 3 and Enum.all?(&1.thumbs.t.shots, fn {_, x} -> x.state == :ready end))"
+      )
+    end)
+
+    assert state.("Enum.count(&1.windows, fn {_, w} -> w.shown end)") == 3
+    Process.sleep(100)
+    shot(s, "switcher")
     key(s, :alt, false)
     wait(fn -> focus.() == one end)
+    wait(fn -> state.("(&1.thumbs == nil and map_size(&1.ui) == 5)") end)
     assert get(s, "policy_state().mru") == [one, three, two]
 
     key(s, :alt, true)
