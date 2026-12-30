@@ -38,6 +38,8 @@ defmodule Slussen.WM do
     "river_xkb_bindings_v1" => 3,
     "river_layer_shell_v1" => 1
   }
+  # Only in a patched river: says when a program wants a window of its own in front.
+  @activation "river_xdg_activation_v1"
   @modal %{
     "escape" => :cancel,
     "return" => :accept,
@@ -363,6 +365,10 @@ defmodule Slussen.WM do
           {conn, _} = Conn.bind(s.conn, s.registry, name, "wl_output", 2)
           %{s | conn: conn}
 
+        {name, {@activation, _}}, s ->
+          {conn, id} = Conn.bind(s.conn, s.registry, name, @activation, 1)
+          %{s | conn: conn, g: Map.put(s.g, @activation, id)}
+
         _, s ->
           s
       end)
@@ -423,9 +429,15 @@ defmodule Slussen.WM do
     id = s.next_id
     {s, node} = create(s, obj, :get_node, [:new])
 
+    {s, activation} =
+      if a = s.g[@activation], do: create(s, a, :get_window, [:new, obj]), else: {s, nil}
+
+    s = if activation, do: put_in(s.ids[activation], id), else: s
+
     window = %{
       obj: obj,
       node: node,
+      activation: activation,
       deco: nil,
       size: nil,
       proposed: nil,
@@ -468,11 +480,22 @@ defmodule Slussen.WM do
   defp river({_, "river_window_manager_v1", :session_locked, _}, s), do: tell(s, {:locked, true})
   defp river({_, "river_window_manager_v1", :session_unlocked, _}, s), do: tell(s, {:locked, false})
 
+  # Without a seat nothing was clicked or typed, and the focus stays where it is.
+  defp river({_, "river_xdg_activation_window_v1", :activate_requested, [nil]}, s), do: s
+
+  defp river({obj, "river_xdg_activation_window_v1", :activate_requested, [_]}, s),
+    do: request(s, s.ids[obj], :activate)
+
   defp river({obj, "river_window_v1", :closed, _}, s) do
     {id, ids} = Map.pop(s.ids, obj)
     {w, windows} = Map.pop(s.windows, id)
     s = %{s | ids: ids, windows: windows, fresh: Map.delete(s.fresh, id)}
     s = if w.deco, do: destroy_deco(s, w.deco), else: s
+
+    s =
+      if a = w[:activation],
+        do: req(%{s | ids: Map.delete(s.ids, a)}, a, :destroy),
+        else: s
 
     # The content is gone at once, so what shrinks away is its shape.
     s =
@@ -573,8 +596,12 @@ defmodule Slussen.WM do
         _ -> nil
       end
 
+    if what, do: request(s, id, what), else: s
+  end
+
+  defp request(s, id, what) do
     cond do
-      what == nil -> s
+      not is_map_key(s.windows, id) -> s
       # Asked for before it was ever shown: tell the policy about it first.
       is_map_key(s.fresh, id) -> s |> tell_fresh(id) |> tell({:request, id, what})
       true -> tell(s, {:request, id, what})

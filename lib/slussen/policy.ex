@@ -169,6 +169,7 @@ defmodule Slussen.Policy do
       {_, {:fullscreen, out}} -> {fullscreen(s, id, out), []}
       {%{mode: :fullscreen}, :exit_fullscreen} -> {restore(s, id), []}
       {_, :minimize} -> {hide(s, id), []}
+      {_, :activate} -> {s |> end_switch() |> activate(id), []}
       {_, :move} -> {start_move(s, id), []}
       {_, {:resize, edges}} -> {start_resize(s, id, edges), []}
       {_, {:menu, _, _}} -> {open_menu(activate(s, id), s.pointer, false), []}

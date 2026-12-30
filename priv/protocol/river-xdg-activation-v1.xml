@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="river_xdg_activation_v1">
+  <copyright>
+    SPDX-FileCopyrightText: © 2026 Karl Eklund
+    SPDX-License-Identifier: MIT
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+  </copyright>
+
+  <!-- Not part of river: a local extension for slussen, written with AI. -->
+
+  <description summary="handle xdg-activation-v1 requests">
+    This protocol allows the river-window-management-v1 window manager to
+    respond when a client asks for one of its windows to be activated using the
+    xdg-activation-v1 protocol. For example, a web browser does this when a
+    link is opened in it from another program.
+
+    The key words "must", "must not", "required", "shall", "shall not",
+    "should", "should not", "recommended", "may", and "optional" in this
+    document are to be interpreted as described in IETF RFC 2119.
+  </description>
+
+  <interface name="river_xdg_activation_v1" version="1">
+    <description summary="xdg activation global interface">
+      This global interface should only be advertised to the client if the
+      river_window_manager_v1 global is also advertised.
+    </description>
+
+    <enum name="error">
+      <entry name="object_already_created" value="0"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the river_xdg_activation_v1 object">
+        This request indicates that the client will no longer use the
+        river_xdg_activation_v1 object.
+      </description>
+    </request>
+
+    <request name="get_window">
+      <description summary="get the window extension object">
+        Create an object to receive activation requests for a window.
+
+        It is a protocol error to make this request more than once for a given
+        river_window_v1 object.
+      </description>
+      <arg name="id" type="new_id" interface="river_xdg_activation_window_v1"/>
+      <arg name="window" type="object" interface="river_window_v1"/>
+    </request>
+  </interface>
+
+  <interface name="river_xdg_activation_window_v1" version="1">
+    <description summary="activation requests for a window">
+      This object informs the window manager of requests to activate a specific
+      window.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the activation window object">
+        This request indicates that the client will no longer use the activation
+        window object and that it may be safely destroyed.
+      </description>
+    </request>
+
+    <event name="activate_requested">
+      <description summary="activation of the window was requested">
+        A client has requested that the window be activated, using a valid
+        xdg-activation-v1 token.
+
+        The seat argument is the seat for which the token was issued. It is only
+        non-null if the token was requested in response to an input event on
+        that seat. If it is null there is no evidence of user interaction.
+
+        The window manager is free to ignore this request. It should not move
+        focus if the seat argument is null, but may for example mark the window
+        as urgent.
+
+        Requests made before the river_xdg_activation_window_v1 object was
+        created are not sent.
+
+        This event will be followed by a manage_start event after all other new
+        state has been sent by the server.
+      </description>
+      <arg name="seat" type="object" interface="river_seat_v1" allow-null="true"
+        summary="seat the user interacted with, if any"/>
+    </event>
+  </interface>
+</protocol>

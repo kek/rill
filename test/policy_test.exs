@@ -33,6 +33,17 @@ defmodule Slussen.PolicyTest do
   defp three, do: desk() |> add(1) |> add(2) |> add(3)
   defp key(s, a), do: go(s, {:key, a})
 
+  test "a window that asks to come forward gets the focus, hidden or not" do
+    s = three() |> go({:request, 1, :activate})
+    assert {s.focus, hd(s.stack), hd(s.mru)} == {1, 1, 1}
+    s = s |> go({:request, 2, :minimize}) |> go({:request, 2, :activate})
+    assert {s.focus, s.windows[2].hidden} == {2, false}
+    # While switching with alt-tab, as when a new window opens.
+    s = s |> key({:cycle, 1}) |> go({:request, 3, :activate})
+    assert {s.focus, s.switcher} == {3, nil}
+    assert go(s, {:request, 99, :activate}) == s
+  end
+
   test "alt-tab goes back and forth between the last two windows" do
     s = three()
     assert s.focus == 3
