@@ -378,6 +378,69 @@ defmodule Rill.PolicyTest do
     assert (r |> go({:closed, 3})).op == nil
   end
 
+  test "the overview fits everything, and does not overlap" do
+    :rand.seed(:exsss, {1, 2, 3})
+
+    for n <- 1..25 do
+      windows =
+        for id <- 1..n,
+            do:
+              {id,
+               {:rand.uniform(900), :rand.uniform(700), 60 + :rand.uniform(900),
+                60 + :rand.uniform(700)}}
+
+      slots = Rill.Overview.layout(windows, {0, 30, 1000, 770}, 20)
+      assert map_size(slots) == n
+
+      for {_, {x, y, w, h}} <- slots,
+          do: assert(x >= 0 and y >= 30 and x + w <= 1000 and y + h <= 800)
+
+      for {a, {ax, ay, aw, ah}} <- slots, {b, {bx, by, bw, bh}} <- slots, a < b do
+        assert ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay
+      end
+    end
+  end
+
+  test "choosing in the overview" do
+    {:ok, s} =
+      Policy.plan(three(), [
+        {:place, 1, {10, 40, 300, 300}},
+        {:place, 2, {350, 40, 300, 300}},
+        {:place, 3, {690, 40, 300, 300}},
+        {:focus, 1}
+      ])
+
+    o = key(s, :overview)
+    v = Policy.view(o)
+    assert {v.overview.selected, v.keys, v.desktop} == {1, :modal, :top}
+    # Arrows, with Super or without, then Return.
+    c = o |> key({:select_side, 1}) |> key({:focus, :right}) |> key({:focus, :right})
+    assert c.overview.selected == 3
+    assert %{overview: nil, focus: 3} = key(c, :accept)
+    assert %{overview: nil, focus: 1} = key(c, :cancel)
+    assert %{overview: nil, focus: 1} = key(c, :overview)
+    # The mouse.
+    {x, y, _, _} = v.overview.slots[2]
+    at = {x + 5, y + 5}
+    m = go(o, {:desktop, :motion, nil, at})
+    assert m.overview.selected == 2
+
+    assert %{overview: nil, focus: 2} =
+             go(m, [{:desktop, :press, @left, at}, {:desktop, :release, @left, at}])
+
+    assert %{overview: nil, focus: 1} = go(o, {:desktop, :press, @left, {1, 799}})
+    # A hidden window is in it, and comes back when chosen.
+    h = s |> go({:interact, 2}) |> key(:hide) |> key(:overview)
+    assert map_size(Policy.view(h).overview.slots) == 3
+    refute go(h, {:desktop, :press, @left, at}).windows[2].hidden
+    # Closing, locking, opening and other shortcuts are no trouble.
+    assert (c |> go({:closed, 3}) |> key(:accept)).overview == nil
+    assert go(c, {:locked, true}).overview == nil
+    assert add(c, 4).overview == nil
+    assert %{overview: nil, windows: %{1 => %{mode: :maximized}}} = key(o, :maximize)
+    assert key(desk(), :overview).overview == nil
+  end
+
   test "moving with the keyboard" do
     s = three() |> go({:pointer, 0, 0})
     {x, y, w, h} = at(s, 3)
@@ -485,6 +548,7 @@ defmodule Rill.PolicyTest do
             {:key,
              pick.([
                :undo,
+               :overview,
                :help,
                :resize_mode,
                :move_mode,

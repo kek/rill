@@ -11,7 +11,7 @@ defmodule Rill.WM do
   use GenServer
   require Logger
   import Bitwise
-  alias Rill.{Anim, Font, Keys}
+  alias Rill.{Anim, Font, Keys, Thumbs}
   alias Rill.Wayland.Conn
 
   @pointer 1
@@ -257,6 +257,14 @@ defmodule Rill.WM do
 
   # The protocol sends state first and then says where the sequence starts.
   defp wayland({_, "river_" <> _, _, _} = event, s), do: %{s | queue: [event | s.queue]}
+
+  defp wayland({_, "ext_" <> _, _, _} = event, %{thumbs: %{t: %{} = t} = o} = s) do
+    {conn, t} = Thumbs.event(s.conn, t, event)
+    {conn, t} = Thumbs.buffers(conn, t, &empty_buffer(&1, s.g["wl_shm"], &2, &3, &4))
+    s = %{s | conn: conn, thumbs: %{o | t: t}}
+    # A picture is there: river has to be asked for a turn to show it.
+    if match?({_, _, e, _} when e in [:ready, :failed], event), do: poke(s), else: s
+  end
 
   defp wayland({id, "wl_seat", :capabilities, [caps]}, s) do
     if (caps &&& @pointer) != 0 and s.seat.pointer == nil do
@@ -901,11 +909,16 @@ defmodule Rill.WM do
     s = %{s | view: view_of(s)}
     now = now()
     s = track(s, now)
+    # First, so that a window goes in the same frame as its picture comes.
+    s = overview(s, now)
     s = Enum.reduce(s.view.windows, s, &render_window(&1, &2, now))
     s = s |> render_ui(now) |> stacking() |> cursor()
 
     moving? =
-      Enum.any?(s.windows, fn {_, w} -> Enum.any?([w.box, w.reveal, w.color], &Anim.running?/1) end) or
+      (Map.get(s, :thumbs) != nil and Enum.any?(s.thumbs.boxes, fn {_, b} -> Anim.running?(b) end)) or
+        Enum.any?(s.windows, fn {_, w} ->
+          Enum.any?([w.box, w.reveal, w.color], &Anim.running?/1)
+        end) or
         s.ghost != nil or Anim.running?(s.list_alpha)
 
     if moving? and not s.frame do
@@ -926,6 +939,9 @@ defmodule Rill.WM do
       {bx, by, bw, bh} = Anim.value(w.box, now)
       reveal = Anim.value(w.reveal, now)
 
+      # Its picture in the overview is shown instead.
+      shown = reveal > 0 and not pictured?(s, v.id)
+
       # The part of the content to show: less of it while the window grows out
       # of its middle, or while its content does not fit its place yet.
       {cw, ch} =
@@ -938,7 +954,6 @@ defmodule Rill.WM do
       clip = {round((cw - fw) / 2), round((ch - fh) / 2), round(fw), round(fh)}
       clip = if clip == {0, 0, sw, sh}, do: {0, 0, 0, 0}, else: clip
 
-      shown = reveal > 0
       {s, w} = if shown and v.mode != :fullscreen, do: decorate(s, w, v), else: {s, w}
       m = v.border
       color = Anim.value(w.color, now)
@@ -1051,10 +1066,13 @@ defmodule Rill.WM do
   defp stacking(s) do
     windows = for v <- s.view.windows, is_map_key(s.windows, v.id), do: {:window, v.id}
 
+    small = for {id, _} <- pictures(s), part <- [:edge, :thumb], do: {part, id}
+    small = if small == [], do: [], else: [:shade | small]
+
     order =
       if s.view.desktop == :top,
-        do: windows ++ [:ghost, :outline, :desktop, :list],
-        else: [:desktop | windows] ++ [:ghost, :outline, :list]
+        do: windows ++ [:ghost, :outline] ++ small ++ [:desktop, :list],
+        else: [:desktop | windows] ++ [:ghost, :outline] ++ small ++ [:list]
 
     if order == s.order do
       s
@@ -1156,6 +1174,134 @@ defmodule Rill.WM do
     end
   end
 
+  ## The overview: pictures that move from the windows to their places and back
+
+  defp pictures(%{thumbs: %{boxes: boxes}}), do: Enum.sort(boxes)
+  defp pictures(_), do: []
+
+  defp pictured?(%{thumbs: %{boxes: boxes}}, id), do: is_map_key(boxes, id)
+  defp pictured?(_, _), do: false
+
+  defp overview(s, now) do
+    want = Map.get(s.view, :overview)
+
+    case {want, Map.get(s, :thumbs)} do
+      {nil, nil} ->
+        s
+
+      {%{}, nil} ->
+        {conn, t} = Thumbs.start(s.conn, s.registry, s.globals)
+        overview(Map.put(%{s | conn: conn}, :thumbs, %{t: t, boxes: %{}}), now)
+
+      {_, o} ->
+        s = Enum.reduce(s.view.windows, s, &place_picture(&1, &2, want, now))
+        s = drop_pictures(s, Map.keys(o.boxes) -- Enum.map(s.view.windows, & &1.id))
+
+        if want == nil and not Enum.any?(s.thumbs.boxes, fn {_, b} -> Anim.running?(b) end),
+          do: end_overview(s),
+          else: ui_solid(ensure_ui(s, :shade), :shade, desktop_rect(s), {0, 0, 0, 255}, shade(want))
+    end
+  end
+
+  defp shade(nil), do: 0.0
+  defp shade(_), do: 0.5
+
+  defp place_picture(v, s, want, now) do
+    %{t: t, boxes: boxes} = s.thumbs
+    w = s.windows[v.id]
+    picture = Thumbs.picture(t, v.identifier)
+    box = boxes[v.id]
+    slot = want && want.slots[v.id]
+
+    cond do
+      w == nil or v.rect == nil or (box == nil and (slot == nil or picture == nil)) ->
+        s
+
+      true ->
+        # A hidden window grows out of the middle of its place, and back into it.
+        away = fn {x, y, w, h} -> {x + div(w, 2), y + div(h, 2), 1, 1} end
+        old = Anim.settle(box || if(v.hidden, do: away.(slot), else: full_rect(s, v)), now)
+
+        goal =
+          cond do
+            slot -> slot
+            v.hidden -> away.(rounded(Anim.value(old, now)))
+            true -> full_rect(s, v)
+          end
+
+        box =
+          if Anim.target(old) == goal,
+            do: old,
+            else: Anim.start(Anim.value(old, now), goal, now, ms(s))
+
+        s = put_in(s.thumbs.boxes[v.id], box)
+        {x, y, bw, bh} = rect = rounded(Anim.value(box, now))
+        s = s |> ensure_ui({:edge, v.id}) |> ensure_ui({:thumb, v.id})
+        c = s.config.colors
+        selected? = want != nil and want.selected == v.id
+        color = if selected?, do: c.selected, else: v.color
+        m = if want || v.border > 0, do: s.config.border, else: 0
+        s = ui_solid(s, {:edge, v.id}, {x - m, y - m, bw + 2 * m, bh + 2 * m}, rgba(color), 1.0)
+
+        case picture do
+          {buffer, size} -> ui_picture(s, {:thumb, v.id}, rect, buffer, size)
+          _ -> ui_solid(s, {:thumb, v.id}, rect, rgba(c.menu_bg), 1.0)
+        end
+    end
+  end
+
+  defp full_rect(s, v) do
+    case s.outputs[v.output] do
+      %{pos: {x, y}, size: {w, h}} when v.mode == :fullscreen -> {x, y, w, h}
+      _ -> v.rect
+    end
+  end
+
+  defp rounded({x, y, w, h}), do: {round(x), round(y), max(round(w), 1), max(round(h), 1)}
+
+  defp ui_picture(s, key, rect, buffer, size) do
+    case s.ui[key].sent do
+      %{rect: ^rect, picture: ^buffer} -> s
+      %{picture: ^buffer} -> ui_commit(s, key, %{rect: rect, picture: buffer, alpha: 1.0}, nil, nil)
+      _ -> ui_commit(s, key, %{rect: rect, picture: buffer, alpha: 1.0}, buffer, size)
+    end
+  end
+
+  defp drop_pictures(s, ids) do
+    Enum.reduce(ids, s, fn id, s ->
+      {_, s} = pop_in(s.thumbs.boxes[id])
+      s |> ui_destroy({:edge, id}) |> ui_destroy({:thumb, id})
+    end)
+  end
+
+  defp end_overview(s) do
+    s = s |> drop_pictures(Map.keys(s.thumbs.boxes)) |> ensure_ui(:shade) |> ui_hide(:shade)
+    %{s | conn: Thumbs.stop(s.conn, s.thumbs.t), thumbs: nil}
+  end
+
+  defp ensure_ui(s, key), do: if(s.ui[key], do: s, else: ui_surface(key, s))
+
+  defp ui_destroy(s, key) do
+    case pop_in(s.ui[key]) do
+      {nil, s} ->
+        s
+
+      {ui, s} ->
+        for(o <- [ui.alpha, ui.viewport, ui.node, ui.shell, ui.surface], do: o)
+        |> Enum.reduce(s, &req(&2, &1, :destroy))
+    end
+  end
+
+  # Memory for river to copy a window into.
+  defp empty_buffer(conn, shm, w, h, format) do
+    {file, size} = {shm_file(), w * h * 4}
+    :ok = :file.pwrite(file, size - 1, <<0>>)
+    {conn, pool} = Conn.create(conn, shm, :create_pool, [:new, :prim_file.get_handle(file), size])
+    :ok = :file.close(file)
+    {conn, buffer} = Conn.create(conn, pool, :create_buffer, [:new, 0, w, h, w * 4, format])
+    {Conn.request(conn, pool, :destroy), buffer}
+  end
+
   defp ui_solid(s, key, rect, color, alpha) do
     # Mixed into the colour (premultiplied), because the alpha modifier does not
     # work on single-pixel buffers in every renderer. In steps, to reuse buffers.
@@ -1233,7 +1379,7 @@ defmodule Rill.WM do
   end
 
   # Shared memory: an unlinked file in memory, whose descriptor river gets.
-  defp shm_buffer(s, pixels, w, h) do
+  defp shm_file do
     path =
       Path.join(
         System.fetch_env!("XDG_RUNTIME_DIR"),
@@ -1242,6 +1388,11 @@ defmodule Rill.WM do
 
     {:ok, file} = :file.open(path, [:raw, :binary, :read, :write, :exclusive])
     :ok = :file.delete(path)
+    file
+  end
+
+  defp shm_buffer(s, pixels, w, h) do
+    file = shm_file()
     :ok = :file.pwrite(file, 0, pixels)
 
     {s, pool} =

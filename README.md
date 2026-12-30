@@ -18,6 +18,7 @@ made to be rewritten while it runs.
 | Keys | |
 |---|---|
 | Super+Return | terminal |
+| Super+` | all windows at once, small: arrows and Return, or a click |
 | Super+Q | close |
 | Super+H, Super+Shift+H | hide, bring back |
 | Super+F, Super+Shift+F | maximize, fullscreen |

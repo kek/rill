@@ -91,6 +91,7 @@ defmodule Rill.Help do
   defp describe({:cycle, step}) when step > 0, do: {3, "Next recent window"}
   defp describe({:cycle, _}), do: {4, "Previous recent window"}
   defp describe({:focus, _}), do: {5, "Focus the window that way"}
+  defp describe(:overview), do: {4, "All windows at once"}
   defp describe({:pick_with, _}), do: {4, "Pick a window"}
   defp describe(:close), do: {6, "Close"}
   defp describe(:fullscreen), do: {7, "Fullscreen, and back"}

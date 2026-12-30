@@ -38,6 +38,7 @@ defmodule Rill.Config do
         "super+?" => :help,
         "super+/" => :help,
         "super+r" => :resize_mode,
+        "super+`" => :overview,
         "super+z" => :undo,
         "super+left" => {:focus, :left},
         "super+right" => {:focus, :right},

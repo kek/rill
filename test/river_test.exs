@@ -165,6 +165,43 @@ defmodule Rill.RiverKeysTest do
     assert :ok = get(s, "plan([{:place, #{two}, {700, 300, 400, 300}}, {:focus, #{one}}])")
     wait(fn -> elem(window(s, "two").rect, 0) == 700 end)
 
+    # The overview: pictures in place of windows, and the windows back afterwards.
+    chord(s, [:super, :h])
+    wait(fn -> get(s, "Enum.count(policy_state().windows, fn {_, w} -> w.hidden end)") == 1 end)
+    before = focus.()
+    state = fn code -> get(s, ":sys.get_state(Rill.WM) |> then(& #{code})") end
+
+    still? = fn ->
+      state.(
+        "(&1.thumbs != nil and map_size(&1.thumbs.boxes) == 3 and Enum.all?(&1.thumbs.boxes, fn {_, b} -> is_tuple(b) end))"
+      )
+    end
+
+    chord(s, [:super, :grave])
+    wait(still?)
+
+    assert state.("Enum.map(&1.thumbs.t.shots, fn {_, x} -> x.state end)") == [
+             :ready,
+             :ready,
+             :ready
+           ]
+
+    assert state.("Enum.count(&1.windows, fn {_, w} -> w.shown end)") == 0
+    Process.sleep(100)
+    shot(s, "overview")
+    chord(s, [:esc])
+    wait(fn -> state.("(&1.thumbs == nil and map_size(&1.ui) == 5)") end)
+    assert state.("Enum.count(&1.windows, fn {_, w} -> w.shown end)") == 2
+    assert focus.() == before
+    # By clicking on one: the hidden window comes back.
+    chord(s, [:super, :grave])
+    wait(still?)
+    {x, y, w, h} = get(s, "view().overview.slots[#{one}]")
+    s |> move({x + w / 2, y + h / 2}) |> click()
+    wait(fn -> state.("(&1.thumbs == nil)") end)
+    assert focus.() == one
+    wait(fn -> state.("Enum.count(&1.windows, fn {_, w} -> w.shown end)") == 3 end)
+
     # Super+R: arrows, the pointer without a button, then a click.
     {_, _, w, h} = window(s, "one").rect
     move(s, {10, 700})

@@ -9,13 +9,13 @@ defmodule Rill.Test.Screen do
   @keymap """
   xkb_keymap {
   xkb_keycodes { minimum = 8; maximum = 255;
-    <ESC> = 9; <TAB> = 23; <Q> = 24; <RTRN> = 36; <LFSH> = 50; <X> = 53; <M> = 58; <LALT> = 64; <LWIN> = 133; <H> = 43; <F> = 41; <Z> = 52; <R> = 27; <LCTL> = 37; <LEFT> = 113; <RGHT> = 114; <AE07> = 16; <AE11> = 20; };
+    <ESC> = 9; <TAB> = 23; <Q> = 24; <RTRN> = 36; <LFSH> = 50; <X> = 53; <M> = 58; <LALT> = 64; <LWIN> = 133; <H> = 43; <F> = 41; <Z> = 52; <R> = 27; <TLDE> = 49; <LCTL> = 37; <LEFT> = 113; <RGHT> = 114; <AE07> = 16; <AE11> = 20; };
   xkb_types { include "complete" };
   xkb_compatibility { include "complete" };
   xkb_symbols {
     key <ESC> { [ Escape ] }; key <TAB> { [ Tab, ISO_Left_Tab ] }; key <Q> { [ q, Q ] };
     key <RTRN> { [ Return ] }; key <LFSH> { [ Shift_L ] }; key <X> { [ x, X ] }; key <M> { [ m, M ] };
-    key <H> { [ h, H ] }; key <R> { [ r, R ] }; key <Z> { [ z, Z ] }; key <LCTL> { [ Control_L ] }; key <LEFT> { [ Left ] }; key <RGHT> { [ Right ] }; key <AE07> { [ 7, slash ] }; key <AE11> { [ plus, question ] }; key <F> { [ f, F ] };
+    key <H> { [ h, H ] }; key <TLDE> { [ grave ] }; key <R> { [ r, R ] }; key <Z> { [ z, Z ] }; key <LCTL> { [ Control_L ] }; key <LEFT> { [ Left ] }; key <RGHT> { [ Right ] }; key <AE07> { [ 7, slash ] }; key <AE11> { [ plus, question ] }; key <F> { [ f, F ] };
     key <LALT> { [ Alt_L ] }; key <LWIN> { [ Super_L ] };
     modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; modifier_map Mod1 { <LALT> }; modifier_map Mod4 { <LWIN> };
   };
@@ -35,6 +35,7 @@ defmodule Rill.Test.Screen do
     f: 33,
     z: 44,
     r: 19,
+    grave: 41,
     ctrl: 29,
     left: 105,
     right: 106,
@@ -65,7 +66,7 @@ defmodule Rill.Test.Screen do
       {~c"XDG_RUNTIME_DIR", to_charlist(dir)},
       {~c"RILL_CONFIG", ~c"#{dir}/config.exs"},
       {~c"WLR_BACKENDS", ~c"headless"},
-      {~c"WLR_RENDERER", ~c"pixman"},
+      {~c"WLR_RENDERER", to_charlist(System.get_env("RILL_TEST_RENDERER", "pixman"))},
       {~c"WLR_HEADLESS_OUTPUTS", to_charlist(outputs)},
       {~c"WLR_LIBINPUT_NO_DEVICES", ~c"1"},
       {~c"WAYLAND_DISPLAY", false},

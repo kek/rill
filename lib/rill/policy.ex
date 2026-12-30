@@ -54,6 +54,8 @@ defmodule Rill.Policy do
           # Waiting for a click: :new, :move, :resize, or an action for a window.
           pick: nil,
           switcher: nil,
+          # All windows at once, small: `%{selected: id}`.
+          overview: nil,
           pending_rect: nil,
           # Where windows were before each change, newest first.
           history: [],
@@ -74,7 +76,7 @@ defmodule Rill.Policy do
   def handle(s, {:pointer, x, y}), do: {%{s | pointer: {x, y}}, []}
 
   def handle(s, {:locked, true}),
-    do: {%{s | locked: true, menu: nil, pick: nil, switcher: nil, op: nil}, []}
+    do: {%{s | locked: true, menu: nil, pick: nil, switcher: nil, op: nil, overview: nil}, []}
 
   def handle(s, {:locked, false}), do: {refocus(%{s | locked: false}), []}
 
@@ -232,6 +234,15 @@ defmodule Rill.Policy do
 
   ## The desktop: menu, picking a window, sweeping out a new one
 
+  def handle(%{overview: %{selected: was}} = s, {:desktop, :motion, _, at}),
+    do: {%{s | pointer: at, overview: %{selected: slot_at(s, at) || was}}, []}
+
+  def handle(%{overview: %{}} = s, {:desktop, :press, button, at}) do
+    s = %{s | pointer: at}
+    id = slot_at(s, at)
+    {if(id && button == @left, do: activate(s, id), else: %{s | overview: nil}), []}
+  end
+
   def handle(s, {:desktop, :motion, _, {x, y} = at}) do
     s = %{s | pointer: at}
 
@@ -317,6 +328,18 @@ defmodule Rill.Policy do
     if action in [:help, :cancel, :accept] or match?({:select, _}, action),
       do: {%{s | menu: nil}, []},
       else: handle(%{s | menu: nil}, {:key, action})
+  end
+
+  # The overview: arrows, also with Super still down, then Return.
+  def handle(%{overview: %{selected: id}} = s, {:key, action}) do
+    case action do
+      {:select, d} -> {select_slot(s, if(d < 0, do: :up, else: :down)), []}
+      {:select_side, d} -> {select_slot(s, if(d < 0, do: :left, else: :right)), []}
+      {:focus, side} -> {select_slot(s, side), []}
+      :accept when is_map_key(s.windows, id) -> {activate(s, id), []}
+      done when done in [:accept, :cancel, :overview] -> {%{s | overview: nil}, []}
+      other -> handle(%{s | overview: nil}, {:key, other})
+    end
   end
 
   # Moving or resizing with the keyboard: arrows, also with Super still down, or the pointer.
@@ -405,6 +428,15 @@ defmodule Rill.Policy do
 
     menu = %{help: true, items: items, hover: nil, rect: rect, held: false, dragged: false}
     {%{s | menu: Map.put(menu, :opened, s.pointer), pick: nil}, []}
+  end
+
+  def action(%{overview: %{}} = s, :overview), do: {%{s | overview: nil}, []}
+  def action(%{locked: true} = s, :overview), do: {s, []}
+
+  def action(s, :overview) do
+    s = %{s | menu: nil, pick: nil, switcher: nil, op: nil}
+    selected = s.focus || List.first(s.mru)
+    {if(slots(s) == %{}, do: s, else: %{s | overview: %{selected: selected}}), []}
   end
 
   def action(s, :unhide) do
@@ -607,6 +639,7 @@ defmodule Rill.Policy do
       raise_window(s, id)
       | mru: [id | List.delete(s.mru, id)],
         focus: id,
+        overview: nil,
         focus_seq: s.focus_seq + 1
     }
   end
@@ -675,13 +708,14 @@ defmodule Rill.Policy do
   # The closest window in a direction, preferring one straight ahead.
   defp neighbour(s, side) do
     from = if win = s.windows[s.focus], do: win.rect && center(win.rect)
-    {fx, fy} = from || s.pointer
+    others = for {id, w} <- s.windows, id != s.focus, not w.hidden, w.rect, do: {id, w.rect}
+    nearest(others, from || s.pointer, side)
+  end
 
-    s.windows
-    |> Map.values()
-    |> Enum.filter(&(&1.id != s.focus and not &1.hidden and &1.rect != nil))
-    |> Enum.flat_map(fn w ->
-      {x, y} = center(w.rect)
+  defp nearest(rects, {fx, fy}, side) do
+    rects
+    |> Enum.flat_map(fn {id, rect} ->
+      {x, y} = center(rect)
       {dx, dy} = {x - fx, y - fy}
 
       {ahead, aside} =
@@ -692,10 +726,42 @@ defmodule Rill.Policy do
           :down -> {dy, dx}
         end
 
-      if ahead > 0, do: [{ahead + 2 * abs(aside), w.id}], else: []
+      if ahead > 0, do: [{ahead + 2 * abs(aside), id}], else: []
     end)
     |> Enum.min(fn -> {nil, nil} end)
     |> elem(1)
+  end
+
+  ## The overview
+
+  # Each window on its own monitor, about where it is.
+  defp slots(s) do
+    s.windows
+    |> Enum.filter(fn {_, w} -> w.rect != nil end)
+    |> Enum.group_by(
+      fn {_, w} -> if w.mode == :fullscreen, do: w.output, else: output_at(s, center(w.rect)) end,
+      fn {id, w} ->
+        full = if w.mode == :fullscreen, do: s.outputs[w.output]
+        {id, if(full, do: full.rect, else: w.rect)}
+      end
+    )
+    |> Enum.reduce(%{}, fn {out, windows}, slots ->
+      case s.outputs[out] do
+        nil -> slots
+        o -> Map.merge(slots, Rill.Overview.layout(windows, o.usable, 2 * s.metrics.row))
+      end
+    end)
+  end
+
+  defp slot_at(s, at) do
+    Enum.find_value(slots(s), fn {id, rect} -> if inside?(at, rect), do: id end)
+  end
+
+  defp select_slot(s, side) do
+    slots = slots(s)
+    from = slots[s.overview.selected]
+    id = from && nearest(Map.delete(slots, s.overview.selected), center(from), side)
+    if id, do: %{s | overview: %{selected: id}}, else: s
   end
 
   ## Undo
@@ -1163,6 +1229,7 @@ defmodule Rill.Policy do
           mode: win.mode,
           glide: win.glide,
           output: win.output,
+          identifier: win.identifier,
           hidden: win.hidden,
           border: if(win.mode == :maximized, do: 0, else: s.config.border),
           color: color
@@ -1178,14 +1245,15 @@ defmodule Rill.Policy do
       focus_seq: s.focus_seq,
       op: s.op && Map.take(s.op, [:kind, :id, :edges]),
       # Takes every click while a menu is open or a window is being picked.
-      desktop: if(s.menu || s.pick, do: :top, else: :bottom),
+      desktop: if(s.menu || s.pick || s.overview, do: :top, else: :bottom),
+      overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
       cursor: if(s.pick, do: :crosshair, else: :default),
       list: list(s),
       outline: with({:new, from} <- s.pick, do: sweep(from, s.pointer), else: (_ -> nil)),
       keys:
         cond do
           s.locked -> :locked
-          s.menu || s.pick || s.switcher || match?(%{was: _}, s.op) -> :modal
+          s.menu || s.pick || s.switcher || s.overview || match?(%{was: _}, s.op) -> :modal
           true -> :normal
         end,
       watch_mods: if(s.switcher, do: @alt, else: 0),
@@ -1202,6 +1270,20 @@ defmodule Rill.Policy do
     {ox, oy, ow, oh} = usable_at(s, s.pointer)
     rect = {ox + div(ow - w, 2), oy + max(div(oh - h, 2), 0), w, h}
     %{kind: :switcher, items: Enum.map(items, &elem(&1, 0)), hover: i, rect: rect}
+  end
+
+  # The title of the chosen window in the overview, below it.
+  defp list(%{overview: %{selected: id}} = s) do
+    with %{} = win <- s.windows[id], {x, y, w, h} = slot <- slots(s)[id] do
+      text = label(win)
+      {lw, lh} = menu_size(s, [{text, nil}])
+      {ox, oy, ow, oh} = usable_at(s, center(slot))
+      left = (x + div(w - lw, 2)) |> min(ox + ow - lw) |> max(ox)
+      rect = {left, min(y + h + 8, oy + oh - lh), lw, lh}
+      %{kind: :title, items: [text], hover: nil, rect: rect}
+    else
+      _ -> nil
+    end
   end
 
   defp list(_), do: nil
