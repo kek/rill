@@ -468,6 +468,33 @@ defmodule Slussen.PolicyTest do
     end
   end
 
+  test "a window that grows by itself stays on the screen" do
+    # Usable, inside the borders: 4..996 and 34..796.
+    s = desk() |> add(1) |> go({:size, 1, 900, 700})
+    assert %{rect: {x, y, 900, 700}, want: {0, 0}} = s.windows[1]
+    assert x >= 4 and x + 900 <= 996 and y >= 34 and y + 700 <= 796
+    # Smaller again: it does not move.
+    assert go(s, {:size, 1, 300, 300}).windows[1].rect == {x, y, 300, 300}
+
+    # Too big for the screen, at once or later: it is asked for what fits.
+    later = go(s, {:size, 1, 1646, 1029})
+    assert %{rect: {4, 34, 992, 762}, want: {992, 762}} = later.windows[1]
+    # What it answers is taken as it is.
+    assert go(later, {:size, 1, 992, 620}).windows[1].rect == {4, 34, 992, 620}
+
+    attrs = %{identifier: "b", title: "b", app_id: "x", parent: nil, hints: {0, 0, 0, 0}}
+    big = go(desk(), [{:new, 2, attrs}, {:size, 2, 1646, 1029}])
+    assert %{rect: {4, 34, 992, 762}, want: {992, 762}} = big.windows[2]
+    # Not smaller than it can be.
+    big = go(desk(), [{:new, 2, %{attrs | hints: {1200, 0, 0, 0}}}, {:size, 2, 1646, 1029}])
+    assert %{want: {1200, 762}} = big.windows[2]
+
+    # One that was moved partly off the screen is left where it is.
+    off = desk() |> add(1)
+    off = put_in(off.windows[1].rect, {900, 700, 200, 100})
+    assert go(off, {:size, 1, 300, 300}).windows[1].rect == {900, 700, 300, 300}
+  end
+
   test "titles in Noto Serif" do
     alias Slussen.Serif
     filled = fn rows -> for r <- rows, {n, c} <- r, reduce: 0, do: (sum -> sum + n * c / 255) end

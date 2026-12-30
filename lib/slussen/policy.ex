@@ -147,7 +147,20 @@ defmodule Slussen.Policy do
         {s, []}
 
       %{rect: nil} = win ->
-        {put(s, %{win | rect: place(s, win, w, h)}), []}
+        {rw, rh} = size = own_size(s, win, s.pointer, w, h)
+        {put(s, keep_to(%{win | rect: place(s, win, rw, rh)}, size, {w, h})), []}
+
+      # It grew by itself, as mpv does once it knows the video. One that was wholly
+      # on the screen stays there; one that was moved partly off is left alone.
+      %{mode: :normal, want: {0, 0}, rect: {x, y, ow, oh}} = win when w > ow or h > oh ->
+        area = inner(s, center(win.rect))
+
+        if s.op == nil and fit(win.rect, area) == win.rect do
+          {rw, rh} = size = own_size(s, win, center(win.rect), w, h)
+          {put(s, keep_to(%{win | rect: fit({x, y, rw, rh}, area)}, size, {w, h})), []}
+        else
+          {put(s, %{win | rect: {x, y, w, h}}), []}
+        end
 
       %{mode: :normal, rect: {x, y, ow, oh}} = win ->
         x = if (win.anchor &&& @east) != 0, do: x + ow - w, else: x
@@ -1170,6 +1183,26 @@ defmodule Slussen.Policy do
   defp fit({x, y, w, h}, {ox, oy, ow, oh}),
     do: {x |> min(ox + ow - w) |> max(ox), y |> min(oy + oh - h) |> max(oy), w, h}
 
+  # The usable part of the screen at a point, inside the borders of a window there.
+  defp inner(s, at) do
+    b = s.config.border
+    {x, y, w, h} = usable_at(s, at)
+    {x + b, y + b, w - 2 * b, h - 2 * b}
+  end
+
+  # The size a window chose, or what there is room for.
+  defp own_size(s, win, at, w, h) do
+    {_, _, aw, ah} = inner(s, at)
+    {minw, minh, _, _} = win.hints
+
+    if win.want == {0, 0} and aw > 0 and ah > 0,
+      do: {min(w, max(aw, minw)), min(h, max(ah, minh))},
+      else: {w, h}
+  end
+
+  # Asks for the size only when it is not what the window chose.
+  defp keep_to(win, size, chosen), do: if(size == chosen, do: win, else: %{win | want: size})
+
   # Dialogs go over their window, others where they cover the least.
   defp place(s, win, w, h) do
     parent = win.parent && s.windows[win.parent]
@@ -1178,10 +1211,7 @@ defmodule Slussen.Policy do
       {x, y, pw, ph} = parent.rect
       fit({x + div(pw - w, 2), y + div(ph - h, 2), w, h}, usable_at(s, center(parent.rect)))
     else
-      b = s.config.border
-      {ox, oy, ow, oh} = usable_at(s, s.pointer)
-      area = {ox + b, oy + b, ow - 2 * b, oh - 2 * b}
-      {ax, ay, aw, ah} = area
+      {ax, ay, aw, ah} = inner(s, s.pointer)
       others = for {id, o} <- s.windows, id != win.id, o.rect, not o.hidden, do: o.rect
       {fx, fy} = {max(aw - w, 0), max(ah - h, 0)}
 
