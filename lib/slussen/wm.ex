@@ -665,7 +665,10 @@ defmodule Slussen.WM do
   defp effect({:pick_with, command, windows}, s) do
     spawn(fn ->
       {out, _} =
-        System.cmd("sh", ["-c", command], env: [{"SLUSSEN_WINDOWS", windows} | clean_env()])
+        System.cmd("sh", ["-c", command],
+          env: [{"SLUSSEN_WINDOWS", windows} | clean_env()],
+          cd: home()
+        )
 
       with {id, _} <- Integer.parse(out), do: action({:activate, id})
     end)
@@ -683,11 +686,18 @@ defmodule Slussen.WM do
     s
   end
 
-  # In its own session, so it outlives slussen, and without what bin/slussen and
-  # Erlang put in the environment.
+  # In its own session, so it outlives slussen, in the home folder rather than
+  # where slussen runs, and without what bin/slussen and Erlang put in the
+  # environment.
   defp launch(command) do
-    System.cmd("setsid", ["-f", "sh", "-c", "exec >/dev/null 2>&1\n" <> command], env: clean_env())
+    System.cmd("setsid", ["-f", "sh", "-c", "exec >/dev/null 2>&1\n" <> command],
+      env: clean_env(),
+      cd: home()
+    )
   end
+
+  # Programs should still start when it is missing.
+  defp home, do: Enum.find([System.user_home(), "/"], &(&1 && File.dir?(&1)))
 
   defp clean_env do
     ours = ~w(MIX_ENV SLUSSEN_RUN SLUSSEN_SRC SLUSSEN_PATH ROOTDIR BINDIR EMU PROGNAME)

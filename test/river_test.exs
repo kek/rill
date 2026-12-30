@@ -38,6 +38,11 @@ defmodule Slussen.RiverMouseTest do
     s = screen()
     %{rect: {x, y, w, h}} = spawn_window(s, "one")
 
+    # Programs start at home, not where slussen runs.
+    ask(s, ~s|action({:spawn, "pwd > #{s.dir}/pwd.new; mv #{s.dir}/pwd.new #{s.dir}/pwd"})|)
+    wait(fn -> File.exists?("#{s.dir}/pwd") end)
+    assert File.read!("#{s.dir}/pwd") == System.user_home!() <> "\n"
+
     # Right button on the border moves it, left resizes.
     drag(s, {x + 100, y - 2}, {x + 160, y + 48}, :right)
     wait(fn -> window(s, "one").rect == {x + 60, y + 50, w, h} end)
