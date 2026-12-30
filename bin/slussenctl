@@ -3,6 +3,10 @@
 #   slussenctl reload            compile and load changed code
 #   slussenctl rollback          back to the code before that
 #   slussenctl 'action(:menu)'   anything in Slussen.WM, or any other Elixir
-#   slussenctl                   read code from a prompt, a line at a time
-[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit; }
+#   slussenctl                   IEx in there: h() for help, Ctrl+C twice to leave
+#   echo 1+1 | slussenctl        a line at a time
+[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,7s/^# \{0,1\}//p' "$0"; exit; }
+# +Bc: Ctrl+C is for the code that runs, not for this program.
+[ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] &&
+    exec elixir --erl "+Bc" "$(dirname "$(readlink -f "$0")")/slussenctl.exs" --iex
 exec elixir "$(dirname "$(readlink -f "$0")")/slussenctl.exs" "$@"

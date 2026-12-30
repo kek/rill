@@ -50,7 +50,7 @@ Edit the source, then:
     bin/slussenctl rollback            # back to the code before that
     bin/slussenctl 'policy_state()'    # any Elixir, inside the window manager
     bin/slussenctl 'action(:maximize)'
-    bin/slussenctl                     # a prompt
+    bin/slussenctl                     # IEx in there; Ctrl+C twice to leave
 
 Windows stay where they are. Code that does not compile changes nothing. If the
 policy crashes within a minute of a reload, the previous code is put back. If slussen

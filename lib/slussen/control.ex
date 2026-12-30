@@ -22,18 +22,27 @@ defmodule Slussen.Control do
     accept(l)
   end
 
-  defp accept(l) do
+  @doc false
+  def accept(l) do
     {:ok, c} = :gen_tcp.accept(l)
 
-    spawn(fn -> receive(do: (:go -> serve(c))) end)
+    # By full name, so that code loaded since then is used.
+    spawn(fn -> receive(do: (:go -> __MODULE__.serve(c))) end)
     |> tap(&:gen_tcp.controlling_process(c, &1))
     |> send(:go)
 
-    accept(l)
+    __MODULE__.accept(l)
   end
 
-  defp serve(c) do
-    with {:ok, code} <- :gen_tcp.recv(c, 0, 5000), do: :gen_tcp.send(c, evaluate(code))
+  @doc false
+  def serve(c) do
+    case :gen_tcp.recv(c, 0, 5000) do
+      # No code starts with a zero.
+      {:ok, <<0, opts::binary>>} -> Slussen.Shell.serve(c, :erlang.binary_to_term(opts))
+      {:ok, code} -> :gen_tcp.send(c, evaluate(code))
+      _ -> :ok
+    end
+
     :gen_tcp.close(c)
   end
 
@@ -41,19 +50,28 @@ defmodule Slussen.Control do
     {:ok, out} = StringIO.open("")
     Process.group_leader(self(), out)
 
-    result =
-      try do
-        {value, _} =
-          Code.eval_string(
-            "import Slussen.WM; import Slussen.Reload, only: [reload: 0, rollback: 0]\n" <> code
-          )
+    # What the compiler says goes to slussen's log if nobody takes it.
+    {{ok?, result}, said} =
+      Code.with_diagnostics(fn ->
+        try do
+          {value, _} =
+            Code.eval_string(
+              "import Slussen.WM; import Slussen.Reload, only: [reload: 0, rollback: 0]\n" <> code
+            )
 
-        inspect(value, pretty: true, limit: :infinity)
-      catch
-        kind, reason -> "** " <> Exception.format(kind, reason, __STACKTRACE__)
-      end
+          {true, inspect(value, pretty: true, limit: :infinity)}
+        catch
+          kind, reason -> {false, Exception.format(kind, reason, __STACKTRACE__)}
+        end
+      end)
 
     {_, printed} = StringIO.contents(out)
-    printed <> result
+    said = for d <- said, do: "#{d.severity}: #{d.message}\n"
+    # An answer that starts with "** " is a failure.
+    if ok?, do: IO.iodata_to_binary([said, printed, result]), else: failure(result, printed, said)
+  end
+
+  defp failure(result, printed, said) do
+    IO.iodata_to_binary([result, "\n", said, printed]) |> String.trim_trailing()
   end
 end
