@@ -42,7 +42,8 @@ defmodule Slussen.Overview do
 
   @doc """
   One row, in the order given, for `[{id, rect}]`. When not all fit it is the part
-  around number `chosen`. Returns the rect of it all, and `%{id => {rect, {x, y, width}}}`:
+  around number `chosen`. All pictures have the same scale, so a window that is
+  twice as wide as another is so here too. Returns the rect of it all, and `%{id => {rect, {x, y, width}}}`:
   the picture, and the place of its title, which is `below` high.
   """
   def row(windows, chosen, {ax, ay, aw, ah}, gap, below) do
@@ -51,13 +52,15 @@ defmodule Slussen.Overview do
     fits = trunc((aw - gap) / (wide + gap) + 0.001) |> max(1) |> min(n)
     first = (chosen - div(fits, 2)) |> min(n - fits) |> max(0)
 
-    sizes =
-      for {_, {_, _, w, h}} <- windows do
-        scale = Enum.min([1.0, wide / w, 0.45 * ah / h])
-        {max(round(w * scale), 1), max(round(h * scale), 1)}
-      end
+    # From all of them, also those not shown, so that nothing changes size when the
+    # row moves.
+    scale = for({_, {_, _, w, h}} <- windows, do: min(wide / w, 0.45 * ah / h)) |> Enum.min()
+    scale = min(scale, 1.0)
 
-    # The same for all of them, so that the row stays at one height.
+    sizes =
+      for {_, {_, _, w, h}} <- windows,
+          do: {max(round(w * scale), 1), max(round(h * scale), 1)}
+
     tall = sizes |> Enum.map(&elem(&1, 1)) |> Enum.max()
     left = ax + (aw - fits * wide - (fits - 1) * gap) / 2
     top = round(ay + (ah - tall - below) / 2)

@@ -430,6 +430,18 @@ defmodule Slussen.PolicyTest do
       # In order, next to each other.
       assert Map.keys(row) == Enum.to_list(Enum.min(Map.keys(row))..Enum.max(Map.keys(row)))
 
+      # All at one scale.
+      sizes =
+        for {id, {{_, _, w, h}, _}} <- row,
+            {_, _, fw, fh} = elem(Enum.at(windows, id), 1),
+            do: {w, h, fw, fh}
+
+      scale = sizes |> Enum.map(fn {w, _, fw, _} -> w / fw end) |> Enum.max()
+
+      for {w, h, fw, fh} <- sizes do
+        assert abs(w - fw * scale) <= 1 + fw * 0.02 and abs(h - fh * scale) <= 1 + fh * 0.02
+      end
+
       cells =
         for {_, {{x, y, w, h}, {tx, ty, wide}}} <- Enum.sort(row) do
           assert x >= tx - 1 and x + w <= tx + wide + 2 and y + h == ty
