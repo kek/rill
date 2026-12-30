@@ -1,4 +1,4 @@
-defmodule Rill.Help do
+defmodule Slussen.Help do
   @moduledoc "The list of shortcuts, made from the settings in use. Pure."
 
   @arrows ~w(left right up down)

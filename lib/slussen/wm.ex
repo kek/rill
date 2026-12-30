@@ -1,4 +1,4 @@
-defmodule Rill.WM do
+defmodule Slussen.WM do
   @moduledoc """
   The river client. Feeds what happens to the policy as events, and makes river
   match the policy's view. Holds no opinions about window management itself.
@@ -11,8 +11,8 @@ defmodule Rill.WM do
   use GenServer
   require Logger
   import Bitwise
-  alias Rill.{Anim, Font, Keys, Thumbs}
-  alias Rill.Wayland.Conn
+  alias Slussen.{Anim, Font, Keys, Thumbs}
+  alias Slussen.Wayland.Conn
 
   @pointer 1
   @shapes %{default: 1, crosshair: 8, move: 13}
@@ -54,7 +54,7 @@ defmodule Rill.WM do
   def event(event), do: GenServer.call(__MODULE__, {:event, event})
   @doc "What a layout program gets to see."
   def desktop, do: GenServer.call(__MODULE__, :desktop)
-  @doc "Place and focus windows, all in one go. See `Rill.Policy.plan/2`."
+  @doc "Place and focus windows, all in one go. See `Slussen.Policy.plan/2`."
   def plan(steps), do: GenServer.call(__MODULE__, {:plan, steps})
   def policy_state, do: GenServer.call(__MODULE__, :policy_state)
   def view, do: GenServer.call(__MODULE__, :view)
@@ -66,7 +66,7 @@ defmodule Rill.WM do
   @impl true
   def init(opts) do
     Process.flag(:message_queue_data, :off_heap)
-    config = opts[:config] || Rill.Config.defaults()
+    config = opts[:config] || Slussen.Config.defaults()
     {:ok, conn} = Conn.connect()
     {conn, registry} = Conn.create(conn, Conn.display(), :get_registry, [:new])
     {conn, _} = Conn.create(conn, Conn.display(), :sync, [:new])
@@ -206,7 +206,7 @@ defmodule Rill.WM do
 
   defp failed(s, event, message) do
     Logger.error("policy failed on #{inspect(event)}: #{message}")
-    Rill.Reload.policy_failed()
+    Slussen.Reload.policy_failed()
 
     # Windows must stay known even so, or nothing could be done with them.
     case event do
@@ -220,8 +220,8 @@ defmodule Rill.WM do
   rescue
     e ->
       Logger.error("policy cannot show its state: #{Exception.message(e)}")
-      Rill.Reload.policy_failed()
-      s.view || Rill.Policy.view(Rill.Policy.new(s.config))
+      Slussen.Reload.policy_failed()
+      s.view || Slussen.Policy.view(Slussen.Policy.new(s.config))
   end
 
   ## Events from Wayland
@@ -245,7 +245,7 @@ defmodule Rill.WM do
 
   defp wayland({_, "river_window_manager_v1", :unavailable, _}, _) do
     # Not through Logger, which would not get to write it.
-    IO.puts(:stderr, "rill: river already has a window manager")
+    IO.puts(:stderr, "slussen: river already has a window manager")
     System.halt(2)
   end
 
@@ -347,7 +347,10 @@ defmodule Rill.WM do
             {%{s | conn: conn}, Map.put(g, interface, id)}
 
           nil ->
-            Logger.error("rill needs #{interface} version #{version}; is this river 0.5 or newer?")
+            Logger.error(
+              "slussen needs #{interface} version #{version}; is this river 0.5 or newer?"
+            )
+
             System.halt(3)
         end
       end)
@@ -629,7 +632,9 @@ defmodule Rill.WM do
 
   defp effect({:pick_with, command, windows}, s) do
     spawn(fn ->
-      {out, _} = System.cmd("sh", ["-c", command], env: [{"RILL_WINDOWS", windows} | clean_env()])
+      {out, _} =
+        System.cmd("sh", ["-c", command], env: [{"SLUSSEN_WINDOWS", windows} | clean_env()])
+
       with {id, _} <- Integer.parse(out), do: action({:activate, id})
     end)
 
@@ -646,16 +651,19 @@ defmodule Rill.WM do
     s
   end
 
-  # In its own session, so it outlives rill, and without what bin/rill and
+  # In its own session, so it outlives slussen, and without what bin/slussen and
   # Erlang put in the environment.
   defp launch(command) do
     System.cmd("setsid", ["-f", "sh", "-c", "exec >/dev/null 2>&1\n" <> command], env: clean_env())
   end
 
   defp clean_env do
-    ours = ~w(MIX_ENV RILL_RUN RILL_SRC RILL_PATH ROOTDIR BINDIR EMU PROGNAME)
+    ours = ~w(MIX_ENV SLUSSEN_RUN SLUSSEN_SRC SLUSSEN_PATH ROOTDIR BINDIR EMU PROGNAME)
 
-    [{"PATH", System.get_env("RILL_PATH") || System.get_env("PATH")} | Enum.map(ours, &{&1, nil})]
+    [
+      {"PATH", System.get_env("SLUSSEN_PATH") || System.get_env("PATH")}
+      | Enum.map(ours, &{&1, nil})
+    ]
   end
 
   defp manage_window(v, s) do
@@ -796,7 +804,7 @@ defmodule Rill.WM do
 
     buttons =
       for {b, action} <- s.config.pointer,
-          {code, mods} = Rill.Config.button(b),
+          {code, mods} = Slussen.Config.button(b),
           into: %{},
           do: {{:button, code, mods}, action}
 
@@ -1154,7 +1162,7 @@ defmodule Rill.WM do
         cond do
           sent == nil or sent.content != content ->
             {pw, ph} = {round(w * s.scale), round(h * s.scale)}
-            pixels = Rill.Draw.menu(list, pw, ph, s.scale, s.config.colors, s.p.metrics)
+            pixels = Slussen.Draw.menu(list, pw, ph, s.scale, s.config.colors, s.p.metrics)
             {s, buffer} = shm_buffer(s, pixels, pw, ph)
 
             ui_commit(
@@ -1395,7 +1403,7 @@ defmodule Rill.WM do
     path =
       Path.join(
         System.fetch_env!("XDG_RUNTIME_DIR"),
-        "rill-shm-#{System.pid()}-#{System.unique_integer([:positive])}"
+        "slussen-shm-#{System.pid()}-#{System.unique_integer([:positive])}"
       )
 
     {:ok, file} = :file.open(path, [:raw, :binary, :read, :write, :exclusive])
@@ -1466,7 +1474,7 @@ defmodule Rill.WM do
 
   defp cursor(s), do: s
 
-  ## Remembering windows across a restart of rill
+  ## Remembering windows across a restart of slussen
 
   defp remember(s) do
     snapshot = s.config.policy.snapshot(s.p)
@@ -1485,7 +1493,7 @@ defmodule Rill.WM do
     do:
       Path.join(
         System.fetch_env!("XDG_RUNTIME_DIR"),
-        "rill-#{System.get_env("WAYLAND_DISPLAY")}.windows"
+        "slussen-#{System.get_env("WAYLAND_DISPLAY")}.windows"
       )
 
   defp save_snapshot(snapshot) do

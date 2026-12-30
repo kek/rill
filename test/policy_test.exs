@@ -1,6 +1,6 @@
-defmodule Rill.PolicyTest do
+defmodule Slussen.PolicyTest do
   use ExUnit.Case, async: true
-  alias Rill.Policy
+  alias Slussen.Policy
 
   @left 0x110
   @right 0x111
@@ -17,7 +17,8 @@ defmodule Rill.PolicyTest do
   defp go(s, events), do: elem(run(s, List.wrap(events)), 0)
 
   defp desk,
-    do: go(Policy.new(Rill.Config.defaults()), {:output, 1, {0, 0, 1000, 800}, {0, 30, 1000, 770}})
+    do:
+      go(Policy.new(Slussen.Config.defaults()), {:output, 1, {0, 0, 1000, 800}, {0, 30, 1000, 770}})
 
   defp add(s, id, opts \\ []) do
     attrs =
@@ -389,7 +390,7 @@ defmodule Rill.PolicyTest do
                {:rand.uniform(900), :rand.uniform(700), 60 + :rand.uniform(900),
                 60 + :rand.uniform(700)}}
 
-      slots = Rill.Overview.layout(windows, {0, 30, 1000, 770}, 20)
+      slots = Slussen.Overview.layout(windows, {0, 30, 1000, 770}, 20)
       assert map_size(slots) == n
 
       for {_, {x, y, w, h}} <- slots,
@@ -482,20 +483,20 @@ defmodule Rill.PolicyTest do
 
   test "the list of shortcuts" do
     config =
-      Rill.Config.merge(Rill.Config.defaults(), %{
+      Slussen.Config.merge(Slussen.Config.defaults(), %{
         keys: %{"super+t" => :terminal, "super+space" => {:spawn, "x y"}, "mute" => {:spawn, "z"}},
         help: %{"super+space" => "Launcher"}
       })
 
-    rows = Rill.Help.rows(config)
+    rows = Slussen.Help.rows(config)
     assert {"Super+Return, Super+T", "Terminal"} in rows
     assert {"Super+arrows", "Focus the window that way"} in rows
     assert {"Super+Shift+Left/Right", "To another monitor"} in rows
     assert {"Super+/, Super+?", "This list"} in rows
     assert {"Super+Space", "Launcher"} in rows
     refute Enum.any?(rows, fn {keys, _} -> keys =~ ~r/mute|backtab/i end)
-    assert length(Rill.Help.lines(config, 100)) == length(rows)
-    assert length(Rill.Help.lines(config, 10)) <= 10
+    assert length(Slussen.Help.lines(config, 100)) == length(rows)
+    assert length(Slussen.Help.lines(config, 10)) <= 10
 
     s = three() |> key(:help)
     {_, y, _, h} = s.menu.rect
@@ -520,7 +521,7 @@ defmodule Rill.PolicyTest do
 
   test "random events never crash it or lose track of a window" do
     :rand.seed(:exsss, {1, 2, 3})
-    config = Rill.Config.defaults()
+    config = Slussen.Config.defaults()
     actions = Map.values(config.keys) ++ [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide]
     pick = &Enum.random/1
     at = fn -> {:rand.uniform(1100) - 50, :rand.uniform(900) - 50} end

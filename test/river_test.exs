@@ -1,10 +1,10 @@
-defmodule Rill.RiverTest.Case do
+defmodule Slussen.RiverTest.Case do
   use ExUnit.CaseTemplate
-  alias Rill.Test.Screen
+  alias Slussen.Test.Screen
 
   using do
     quote do
-      import Rill.Test.Screen
+      import Slussen.Test.Screen
       @moduletag :river
       @moduletag timeout: 60_000
     end
@@ -14,25 +14,25 @@ defmodule Rill.RiverTest.Case do
     # Socket paths must be short.
     dir =
       Path.join(
-        System.get_env("RILL_TEST_DIR") || System.tmp_dir!(),
-        "rill#{System.pid()}-#{System.unique_integer([:positive])}"
+        System.get_env("SLUSSEN_TEST_DIR") || System.tmp_dir!(),
+        "slussen#{System.pid()}-#{System.unique_integer([:positive])}"
       )
 
     s = Screen.start(dir, opts)
 
     ExUnit.Callbacks.on_exit(fn ->
       Screen.stop(s)
-      unless System.get_env("RILL_TEST_KEEP"), do: File.rm_rf!(dir)
+      unless System.get_env("SLUSSEN_TEST_KEEP"), do: File.rm_rf!(dir)
     end)
 
     s
   end
 end
 
-defmodule Rill.RiverMouseTest do
+defmodule Slussen.RiverMouseTest do
   use ExUnit.Case, async: true
-  use Rill.RiverTest.Case
-  import Rill.RiverTest.Case, only: [screen: 0]
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 0]
 
   test "borders, menu and Super with the mouse" do
     s = screen()
@@ -79,10 +79,10 @@ defmodule Rill.RiverMouseTest do
   end
 end
 
-defmodule Rill.RiverKeysTest do
+defmodule Slussen.RiverKeysTest do
   use ExUnit.Case, async: true
-  use Rill.RiverTest.Case
-  import Rill.RiverTest.Case, only: [screen: 1]
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
 
   test "alt-tab, maximize, and keys while locked" do
     s = screen(config: ~s|%{terminal: "env > $XDG_RUNTIME_DIR/ran", border: 6}|)
@@ -123,12 +123,12 @@ defmodule Rill.RiverKeysTest do
     sent = fn ->
       get(
         s,
-        "Rill.WM |> :sys.get_state() |> then(& &1.windows[#{one}]) |> then(&{elem(&1.sent.border, 0), elem(&1.deco.sent, 2)})"
+        "Slussen.WM |> :sys.get_state() |> then(& &1.windows[#{one}]) |> then(&{elem(&1.sent.border, 0), elem(&1.deco.sent, 2)})"
       )
     end
 
     wait(fn -> sent.() == {0, 0} end)
-    wait(fn -> get(s, "is_tuple(:sys.get_state(Rill.WM).windows[#{one}].box)") end)
+    wait(fn -> get(s, "is_tuple(:sys.get_state(Slussen.WM).windows[#{one}].box)") end)
     shot(s, "maximized")
 
     chord(s, [:super, :shift, :f])
@@ -145,7 +145,7 @@ defmodule Rill.RiverKeysTest do
     wait(fn ->
       get(
         s,
-        "Enum.all?(Map.values(:sys.get_state(Rill.WM).windows), &(&1.size == {elem(&1.rect, 2), elem(&1.rect, 3)} and is_tuple(&1.box)))"
+        "Enum.all?(Map.values(:sys.get_state(Slussen.WM).windows), &(&1.size == {elem(&1.rect, 2), elem(&1.rect, 3)} and is_tuple(&1.box)))"
       )
     end)
 
@@ -153,7 +153,7 @@ defmodule Rill.RiverKeysTest do
     {x, _, w, _} = window(s, "one").rect
     assert x + w == 1274
     # Only a window whose size we chose is told to keep to it.
-    held = fn id -> get(s, "Map.get(:sys.get_state(Rill.WM).windows[#{id}].sent, :tiled, 0)") end
+    held = fn id -> get(s, "Map.get(:sys.get_state(Slussen.WM).windows[#{id}].sent, :tiled, 0)") end
     assert {held.(one), held.(three)} == {15, 0}
     chord(s, [:super, :left])
     wait(fn -> focus.() != one end)
@@ -169,7 +169,7 @@ defmodule Rill.RiverKeysTest do
     chord(s, [:super, :h])
     wait(fn -> get(s, "Enum.count(policy_state().windows, fn {_, w} -> w.hidden end)") == 1 end)
     before = focus.()
-    state = fn code -> get(s, ":sys.get_state(Rill.WM) |> then(& #{code})") end
+    state = fn code -> get(s, ":sys.get_state(Slussen.WM) |> then(& #{code})") end
 
     still? = fn ->
       state.(
@@ -234,7 +234,7 @@ defmodule Rill.RiverKeysTest do
 
     # Another program chooses the window: here the one used before this one.
     before = Enum.at(get(s, "policy_state().mru"), 1)
-    second = ~S(printf %s "$RILL_WINDOWS" | sed -n 2p | cut -f1)
+    second = ~S(printf %s "$SLUSSEN_WINDOWS" | sed -n 2p | cut -f1)
     get(s, "action(#{inspect({:pick_with, second})})")
     wait(fn -> focus.() == before end)
     get(s, "action({:activate, #{one}})")
@@ -264,20 +264,20 @@ defmodule Rill.RiverKeysTest do
     wait(fn -> not get(s, "policy_state().locked") end)
     chord(s, [:super, :return])
     wait(fn -> File.exists?("#{s.dir}/ran") and File.read!("#{s.dir}/ran") =~ "PATH=" end)
-    refute File.read!("#{s.dir}/ran") =~ ~r/^(MIX_ENV|RILL_(RUN|SRC|PATH)|BINDIR)=/m
+    refute File.read!("#{s.dir}/ran") =~ ~r/^(MIX_ENV|SLUSSEN_(RUN|SRC|PATH)|BINDIR)=/m
     chord(s, [:super, :q])
     wait(fn -> get(s, "map_size(policy_state().windows)") == 2 end)
   end
 end
 
-defmodule Rill.RiverReloadTest do
+defmodule Slussen.RiverReloadTest do
   use ExUnit.Case, async: true
-  use Rill.RiverTest.Case
-  import Rill.RiverTest.Case, only: [screen: 1]
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
 
   @tag timeout: 120_000
   test "code, config and crashes, with windows open" do
-    src = Path.join(System.tmp_dir!(), "rill-src-#{System.pid()}")
+    src = Path.join(System.tmp_dir!(), "slussen-src-#{System.pid()}")
     File.mkdir_p!(src)
 
     for f <- ~w(lib priv mix.exs _build/prod),
@@ -293,7 +293,7 @@ defmodule Rill.RiverReloadTest do
     spawn_window(s, "two")
     chord(s, [:super, :h])
     os_pid = get(s, "System.pid()")
-    policy = "#{src}/lib/rill/policy.ex"
+    policy = "#{src}/lib/slussen/policy.ex"
     original = File.read!(policy)
 
     open = fn ->
@@ -310,7 +310,7 @@ defmodule Rill.RiverReloadTest do
 
     # New code, same program, same windows.
     File.write!(policy, String.replace(original, ~s({"New", :new}), ~s({"Fresh", :new})))
-    assert {:ok, [Rill.Policy]} = get(s, "reload()")
+    assert {:ok, [Slussen.Policy]} = get(s, "reload()")
     assert hd(open.()) == "Fresh"
     get(s, "action(:cancel)")
     assert get(s, "System.pid()") == os_pid
@@ -334,7 +334,7 @@ defmodule Rill.RiverReloadTest do
 
     assert {:ok, _} = get(s, "reload()")
     get(s, "action(:menu)")
-    wait(fn -> File.read!("#{s.dir}/rill.log") =~ "going back" end)
+    wait(fn -> File.read!("#{s.dir}/slussen.log") =~ "going back" end)
     Process.sleep(100)
     assert hd(open.()) == "Fresh"
     get(s, "action(:cancel)")
@@ -352,7 +352,7 @@ defmodule Rill.RiverReloadTest do
     settled = fn -> wait(fn -> window(s, "one").hints == hints end) end
     before = {window(s, "one").rect, window(s, "two").rect}
     Process.sleep(400)
-    ask(s, "Process.exit(Process.whereis(Rill.WM), :kill)")
+    ask(s, "Process.exit(Process.whereis(Slussen.WM), :kill)")
     wait(fn -> match?({:ok, "2"}, ask(s, "map_size(policy_state().windows)")) end)
     assert {window(s, "one").rect, window(s, "two").rect} == before
     assert window(s, "two").hidden

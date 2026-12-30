@@ -1,4 +1,4 @@
-defmodule Rill.Draw do
+defmodule Slussen.Draw do
   @moduledoc "Draws the menu and the window switcher into ARGB pixels."
 
   @doc """
@@ -7,7 +7,7 @@ defmodule Rill.Draw do
   """
   def menu(menu, w, h, scale, colors, metrics) do
     border = max(1, round(metrics.border * scale))
-    {cw, ch} = Rill.Font.cell(metrics.font * scale)
+    {cw, ch} = Slussen.Font.cell(metrics.font * scale)
     row_h = metrics.row * scale
     inner = w - 2 * border
     edge = pixel(colors.menu_border)
@@ -36,7 +36,7 @@ defmodule Rill.Draw do
               pad = min(cw, inner)
               max_chars = max(div(inner - 2 * pad, cw), 0)
               text = label |> String.to_charlist() |> Enum.take(max_chars)
-              bits = Rill.Font.row(text, ch, text_y)
+              bits = Slussen.Font.row(text, ch, text_y)
               glyphs = for <<b::1 <- bits>>, into: <<>>, do: if(b == 1, do: fg, else: bg)
               used = pad + div(byte_size(glyphs), 4)
               [:binary.copy(bg, pad), glyphs, :binary.copy(bg, inner - used)]

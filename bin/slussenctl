@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs Elixir inside the running window manager:
+#   slussenctl reload            compile and load changed code
+#   slussenctl rollback          back to the code before that
+#   slussenctl 'action(:menu)'   anything in Slussen.WM, or any other Elixir
+#   slussenctl                   read code from a prompt, a line at a time
+[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit; }
+exec elixir "$(dirname "$(readlink -f "$0")")/slussenctl.exs" "$@"

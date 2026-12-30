@@ -1,10 +1,10 @@
-defmodule Rill.Wayland.Conn do
+defmodule Slussen.Wayland.Conn do
   @moduledoc """
   A Wayland client connection as a plain value: the wire protocol over a unix
   socket, including passing file descriptors. No C is involved.
   """
 
-  alias Rill.Wayland.Protocol
+  alias Slussen.Wayland.Protocol
   import Bitwise
 
   defstruct [:sock, buf: "", out: [], objects: %{1 => {"wl_display", 1}}, next: 2, free: []]

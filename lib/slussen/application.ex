@@ -1,4 +1,4 @@
-defmodule Rill.Application do
+defmodule Slussen.Application do
   @moduledoc false
   use Application
   require Logger
@@ -8,31 +8,31 @@ defmodule Rill.Application do
 
   def start(_, _) do
     children =
-      if System.get_env("RILL_RUN") do
-        [Rill.Reload, {Rill.WM, []}, Rill.Control] |> Enum.map(&child/1)
+      if System.get_env("SLUSSEN_RUN") do
+        [Slussen.Reload, {Slussen.WM, []}, Slussen.Control] |> Enum.map(&child/1)
       else
         []
       end
 
-    # River keeps the windows while rill restarts.
+    # River keeps the windows while slussen restarts.
     Supervisor.start_link(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 10)
   end
 
-  defp child({Rill.WM, _}), do: %{id: Rill.WM, start: {__MODULE__, :start_wm, []}}
+  defp child({Slussen.WM, _}), do: %{id: Slussen.WM, start: {__MODULE__, :start_wm, []}}
   defp child(other), do: other
 
   @doc false
   def start_wm do
     config =
-      case Rill.Config.load() do
+      case Slussen.Config.load() do
         {:ok, config} ->
           config
 
         {:error, message} ->
           Logger.error("config not used: #{message}")
-          Rill.Config.defaults()
+          Slussen.Config.defaults()
       end
 
-    Rill.WM.start_link(config: config)
+    Slussen.WM.start_link(config: config)
   end
 end

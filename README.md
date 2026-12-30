@@ -1,4 +1,4 @@
-# rill
+# slussen
 
 A small stacking window manager for the [river](https://codeberg.org/river/river)
 compositor (0.5 or newer), in the spirit of 9wm and rio. Written in Elixir, and
@@ -10,7 +10,7 @@ made to be rewritten while it runs.
 - A maximized window has no border and fills the screen up to the bar.
 - **Right-click the desktop** for the menu. Choose an action, then click the window
   it is for. *New* lets you sweep out where the terminal goes; a plain click leaves
-  the place to rill. Hidden windows are listed at the bottom.
+  the place to slussen. Hidden windows are listed at the bottom.
 - **Alt+Tab** goes through windows, most recently used first. Nothing is decided
   until Alt is released, so a quick tap always goes back to the previous window.
   Escape cancels.
@@ -35,39 +35,39 @@ Nothing needs the mouse. A key can also go to a window by name, or start the
 program when there is none: `"super+b" => {:find, "firefox", "firefox"}`.
 
 `{:pick_with, command}` lets a program such as fuzzel choose a window: it gets them
-in `$RILL_WINDOWS`, one per line (id, app id and title, with tabs between), and
+in `$SLUSSEN_WINDOWS`, one per line (id, app id and title, with tabs between), and
 prints the id of the one to go to.
 
-Settings go in `~/.config/rill/config.exs`, an Elixir file that ends in a map. See
-`lib/rill/config.ex` for all of them. It is loaded again when saved.
+Settings go in `~/.config/slussen/config.exs`, an Elixir file that ends in a map. See
+`lib/slussen/config.ex` for all of them. It is loaded again when saved.
 
 ## Changing it while it runs
 
 Edit the source, then:
 
-    bin/rillctl reload              # compile, and load what changed
-    bin/rillctl rollback            # back to the code before that
-    bin/rillctl 'policy_state()'    # any Elixir, inside the window manager
-    bin/rillctl 'action(:maximize)'
-    bin/rillctl                     # a prompt
+    bin/slussenctl reload              # compile, and load what changed
+    bin/slussenctl rollback            # back to the code before that
+    bin/slussenctl 'policy_state()'    # any Elixir, inside the window manager
+    bin/slussenctl 'action(:maximize)'
+    bin/slussenctl                     # a prompt
 
 Windows stay where they are. Code that does not compile changes nothing. If the
-policy crashes within a minute of a reload, the previous code is put back. If rill
-itself dies, river keeps the windows and rill puts them back as they were.
+policy crashes within a minute of a reload, the previous code is put back. If slussen
+itself dies, river keeps the windows and slussen puts them back as they were.
 
-`rillctl` talks to a socket in `$XDG_RUNTIME_DIR` that only you can open. Anything
+`slussenctl` talks to a socket in `$XDG_RUNTIME_DIR` that only you can open. Anything
 running as you can use it to run code, as it could in other ways already.
 
 ## How it is made
 
-    river <-> Rill.WM <-> Rill.Policy
+    river <-> Slussen.WM <-> Slussen.Policy
 
-`Rill.Policy` decides everything and touches nothing:
+`Slussen.Policy` decides everything and touches nothing:
 
     handle(state, event) -> {state, effects}
     view(state)          -> what the screen should look like
 
-All of it is plain data. `Rill.WM` turns what river says into events, and makes
+All of it is plain data. `Slussen.WM` turns what river says into events, and makes
 river match the view: it sends only differences, and animates between them. So the
 policy can be swapped (`policy:` in the config) for another module, or for one that
 runs programs in some other language, such as EYG. None of that exists yet.
@@ -78,10 +78,10 @@ plan, which is checked first and then applied in one go, as one step for undo:
     plan([{:place, 3, {100, 100, 800, 600}}, {:focus, 3}])
 
 A plan can place and focus, and nothing else: it cannot close a window or start a
-program. `Rill.Policy.plan/2` is a pure function, so plans can also be tried, and
+program. `Slussen.Policy.plan/2` is a pure function, so plans can also be tried, and
 their result compared, without a screen.
 
-`Rill.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
+`Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
 descriptors included. Requests and events are generated from the XML files in
 `priv/protocol` at compile time. There is no C, and there are no dependencies.
 
@@ -92,7 +92,7 @@ descriptors included. Requests and events are generated from the XML files in
 Most of them need no screen. The rest start a real river without one, and use a
 virtual mouse and keyboard in it; they need `river` and `foot`.
 
-Rill is under the [MIT license](LICENSE). The protocol files in `priv/protocol`
+Slussen is under the [MIT license](LICENSE). The protocol files in `priv/protocol`
 carry their own notices.
 
 The menu font is [Terminus](https://terminus-font.sourceforge.net), under the

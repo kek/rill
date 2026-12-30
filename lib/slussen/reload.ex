@@ -1,6 +1,6 @@
-defmodule Rill.Reload do
+defmodule Slussen.Reload do
   @moduledoc """
-  Replaces rill's code, and its config, while it runs.
+  Replaces slussen's code, and its config, while it runs.
 
   `mix compile` runs in another process, so code that does not compile changes
   nothing. The modules that did change are then loaded in one step. When the
@@ -60,7 +60,7 @@ defmodule Rill.Reload do
   def handle_cast(:policy_failed, s) do
     if s.previous && now() - s.at < @trial do
       Logger.error("the new code crashed; going back to the previous code")
-      notify("The new code crashed, so rill went back to the previous code.")
+      notify("The new code crashed, so slussen went back to the previous code.")
       {:noreply, elem(back(s), 1)}
     else
       {:noreply, s}
@@ -73,9 +73,9 @@ defmodule Rill.Reload do
     now = stamp()
 
     if now != s.config do
-      case Rill.Config.load() do
+      case Slussen.Config.load() do
         {:ok, config} ->
-          send(Rill.WM, {:config, config})
+          send(Slussen.WM, {:config, config})
           Logger.info("config loaded")
 
         {:error, message} ->
@@ -103,7 +103,7 @@ defmodule Rill.Reload do
 
     case :code.atomic_load(for {mod, bin} <- changed, do: {mod, ~c"#{mod}.beam", bin}) do
       :ok ->
-        if pid = Process.whereis(Rill.WM), do: send(pid, :code_changed)
+        if pid = Process.whereis(Slussen.WM), do: send(pid, :code_changed)
         :ok
 
       error ->
@@ -111,17 +111,17 @@ defmodule Rill.Reload do
     end
   end
 
-  defp source, do: System.get_env("RILL_SRC") || File.cwd!()
+  defp source, do: System.get_env("SLUSSEN_SRC") || File.cwd!()
 
   # Compared as files, since that is what the next compile writes.
   defp beams do
-    for file <- Path.wildcard(Path.join(source(), "_build/prod/lib/rill/ebin/*.beam")),
+    for file <- Path.wildcard(Path.join(source(), "_build/prod/lib/slussen/ebin/*.beam")),
         into: %{},
         do: {file |> Path.basename(".beam") |> String.to_atom(), File.read!(file)}
   end
 
   defp stamp do
-    case File.stat(Rill.Config.path()) do
+    case File.stat(Slussen.Config.path()) do
       {:ok, st} -> {st.mtime, st.size, st.inode}
       _ -> nil
     end
@@ -131,7 +131,9 @@ defmodule Rill.Reload do
   defp notify(text) do
     to = ~w(org.freedesktop.Notifications /org/freedesktop/Notifications)
     call = to ++ ~w(org.freedesktop.Notifications Notify susssasa{sv}i)
-    args = ["--user", "call", "--"] ++ call ++ ["rill", "0", "", "rill", text, "0", "0", "8000"]
+
+    args =
+      ["--user", "call", "--"] ++ call ++ ["slussen", "0", "", "slussen", text, "0", "0", "8000"]
 
     if path = System.find_executable("busctl"),
       do: spawn(fn -> System.cmd(path, args, stderr_to_stdout: true) end)

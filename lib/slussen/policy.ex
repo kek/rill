@@ -1,11 +1,11 @@
-defmodule Rill.Policy do
+defmodule Slussen.Policy do
   @moduledoc """
   Decides everything the window manager does, and touches nothing.
 
       handle(state, event) -> {state, effects}
       view(state)          -> what the screen should look like
 
-  State, events, effects and the view are plain data. `Rill.WM` turns Wayland
+  State, events, effects and the view are plain data. `Slussen.WM` turns Wayland
   events into events, and makes the screen match the view. So this module can be
   replaced while running (config key `policy`), by another module or by something
   that interprets programs in another language.
@@ -370,7 +370,7 @@ defmodule Rill.Policy do
   # From an older or newer runtime.
   def handle(s, _unknown), do: {s, []}
 
-  ## Actions, for keys, the menu and `rillctl`
+  ## Actions, for keys, the menu and `slussenctl`
 
   def action(s, {:cycle, step}) do
     s = %{s | menu: nil, pick: nil}
@@ -422,7 +422,7 @@ defmodule Rill.Policy do
     s = end_switch(s)
     {ox, oy, ow, oh} = usable_at(s, s.pointer)
     rows = div(oh - 2 * s.metrics.border, s.metrics.row)
-    items = for line <- Rill.Help.lines(s.config, rows), do: {line, nil}
+    items = for line <- Slussen.Help.lines(s.config, rows), do: {line, nil}
     {w, h} = menu_size(s, items)
     rect = {ox + max(div(ow - w, 2), 0), oy + max(div(oh - h, 2), 0), w, h}
 
@@ -478,7 +478,7 @@ defmodule Rill.Policy do
     end
   end
 
-  # The command gets the windows, most recently used first, in $RILL_WINDOWS as
+  # The command gets the windows, most recently used first, in $SLUSSEN_WINDOWS as
   # lines of id, app id and title with tabs between, and prints the id to go to.
   def action(s, {:pick_with, command}) do
     clean = &String.replace(&1, ~r/[\t\n\r\0]/, " ")
@@ -748,7 +748,7 @@ defmodule Rill.Policy do
     |> Enum.reduce(%{}, fn {out, windows}, slots ->
       case s.outputs[out] do
         nil -> slots
-        o -> Map.merge(slots, Rill.Overview.layout(windows, o.usable, 2 * s.metrics.row))
+        o -> Map.merge(slots, Slussen.Overview.layout(windows, o.usable, 2 * s.metrics.row))
       end
     end)
   end

@@ -1,9 +1,9 @@
-defmodule Rill.Test.Screen do
+defmodule Slussen.Test.Screen do
   @moduledoc """
   A river without a real screen, with a mouse and keyboard to use it with.
-  River only allows one window manager, so this runs rill as its own program.
+  River only allows one window manager, so this runs slussen as its own program.
   """
-  alias Rill.Wayland.Conn
+  alias Slussen.Wayland.Conn
 
   # Just the keys the tests press.
   @keymap """
@@ -55,18 +55,18 @@ defmodule Rill.Test.Screen do
 
     File.write!("#{dir}/init.sh", """
     echo "$WAYLAND_DISPLAY" > #{dir}/display.new && mv #{dir}/display.new #{dir}/display
-    export RILL_SRC=#{root}
+    export SLUSSEN_SRC=#{root}
     while :; do
-      MIX_ENV=prod RILL_RUN=1 elixir -pa $RILL_SRC/_build/prod/lib/rill/ebin --no-halt -e 'Application.ensure_all_started(:rill, :permanent)' >> #{dir}/rill.log 2>&1
+      MIX_ENV=prod SLUSSEN_RUN=1 elixir -pa $SLUSSEN_SRC/_build/prod/lib/slussen/ebin --no-halt -e 'Application.ensure_all_started(:slussen, :permanent)' >> #{dir}/slussen.log 2>&1
       sleep 0.3
     done
     """)
 
     env = [
       {~c"XDG_RUNTIME_DIR", to_charlist(dir)},
-      {~c"RILL_CONFIG", ~c"#{dir}/config.exs"},
+      {~c"SLUSSEN_CONFIG", ~c"#{dir}/config.exs"},
       {~c"WLR_BACKENDS", ~c"headless"},
-      {~c"WLR_RENDERER", to_charlist(System.get_env("RILL_TEST_RENDERER", "pixman"))},
+      {~c"WLR_RENDERER", to_charlist(System.get_env("SLUSSEN_TEST_RENDERER", "pixman"))},
       {~c"WLR_HEADLESS_OUTPUTS", to_charlist(outputs)},
       {~c"WLR_LIBINPUT_NO_DEVICES", ~c"1"},
       {~c"WAYLAND_DISPLAY", false},
@@ -100,9 +100,9 @@ defmodule Rill.Test.Screen do
     wait(fn -> not File.exists?("#{s.dir}/#{s.display}") end)
   end
 
-  @doc "Run code in rill, as rillctl does."
+  @doc "Run code in slussen, as slussenctl does."
   def ask(s, code) do
-    path = "#{s.dir}/rill-#{s.display}.sock"
+    path = "#{s.dir}/slussen-#{s.display}.sock"
 
     with {:ok, c} <- :gen_tcp.connect({:local, path}, 0, [:binary, active: false, packet: 4]),
          :ok <- :gen_tcp.send(c, code),

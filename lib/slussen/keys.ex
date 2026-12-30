@@ -1,4 +1,4 @@
-defmodule Rill.Keys do
+defmodule Slussen.Keys do
   @moduledoc ~S|Turns `"super+shift+q"` into `{keysym, modifiers}`.|
   import Bitwise
 

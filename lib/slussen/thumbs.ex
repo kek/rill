@@ -1,13 +1,13 @@
-defmodule Rill.Thumbs do
+defmodule Slussen.Thumbs do
   @moduledoc """
   Pictures of windows, for the overview. River copies each window into memory
-  that it then shows scaled down, so the pixels never pass through rill.
+  that it then shows scaled down, so the pixels never pass through slussen.
 
   Kept in the runtime's state under `:thumbs`, only while the overview is open:
   `%{list, handles: %{obj => identifier}, shots: %{identifier => shot}}`.
   """
 
-  alias Rill.Wayland.Conn
+  alias Slussen.Wayland.Conn
 
   @list "ext_foreign_toplevel_list_v1"
   @sources "ext_foreign_toplevel_image_capture_source_manager_v1"

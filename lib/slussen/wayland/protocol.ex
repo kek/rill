@@ -1,4 +1,4 @@
-defmodule Rill.Wayland.Protocol do
+defmodule Slussen.Wayland.Protocol do
   @moduledoc """
   Request and event signatures, generated from the XML in `priv/protocol` when
   this module is compiled (what `wayland-scanner` does for C).

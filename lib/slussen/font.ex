@@ -1,4 +1,4 @@
-defmodule Rill.Font do
+defmodule Slussen.Font do
   @moduledoc "Terminus, read from `priv/font` when this module is compiled."
 
   @dir Path.expand("../../priv/font", __DIR__)

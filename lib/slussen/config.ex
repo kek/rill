@@ -1,13 +1,13 @@
-defmodule Rill.Config do
+defmodule Slussen.Config do
   @moduledoc """
-  Defaults, and the user's `~/.config/rill/config.exs`: an Elixir file whose
+  Defaults, and the user's `~/.config/slussen/config.exs`: an Elixir file whose
   last expression is a map with the settings to change. `keys` are merged into
   the default ones (`nil` removes one), everything else replaces.
   """
 
   def defaults do
     %{
-      policy: Rill.Policy,
+      policy: Slussen.Policy,
       border: 4,
       # How far outside the border the mouse still grabs it.
       grab: 8,
@@ -66,8 +66,8 @@ defmodule Rill.Config do
   end
 
   def path do
-    System.get_env("RILL_CONFIG") ||
-      Path.join(System.get_env("XDG_CONFIG_HOME") || Path.expand("~/.config"), "rill/config.exs")
+    System.get_env("SLUSSEN_CONFIG") ||
+      Path.join(System.get_env("XDG_CONFIG_HOME") || Path.expand("~/.config"), "slussen/config.exs")
   end
 
   @doc "`{:ok, config}`, or `{:error, message}` when the file does not work."
@@ -93,7 +93,7 @@ defmodule Rill.Config do
 
     config = %{config | keys: Map.reject(config.keys, fn {_, action} -> action == nil end)}
     # Fail here, where the old config can stay, rather than when it is used.
-    for {k, _} <- config.keys, do: Rill.Keys.parse(k)
+    for {k, _} <- config.keys, do: Slussen.Keys.parse(k)
     for {k, _} <- config.pointer, do: button(k)
     true = is_integer(config.border) and config.border >= 0
     true = config.cursor in 1..512
@@ -104,7 +104,7 @@ defmodule Rill.Config do
   def button(text) do
     {mods, [button]} = text |> String.split("+") |> Enum.split(-1)
     code = Map.fetch!(%{"left" => 0x110, "right" => 0x111, "middle" => 0x112}, button)
-    {_, mods} = Rill.Keys.parse(Enum.join(mods ++ ["space"], "+"))
+    {_, mods} = Slussen.Keys.parse(Enum.join(mods ++ ["space"], "+"))
     {code, mods}
   end
 end

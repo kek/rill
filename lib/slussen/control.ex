@@ -1,6 +1,6 @@
-defmodule Rill.Control do
+defmodule Slussen.Control do
   @moduledoc """
-  Runs Elixir code from `bin/rillctl` inside rill. The socket is in
+  Runs Elixir code from `bin/slussenctl` inside slussen. The socket is in
   `$XDG_RUNTIME_DIR`, which only its owner can open; there is no network port.
   """
 
@@ -12,7 +12,7 @@ defmodule Rill.Control do
     do:
       Path.join(
         System.fetch_env!("XDG_RUNTIME_DIR"),
-        "rill-#{System.get_env("WAYLAND_DISPLAY")}.sock"
+        "slussen-#{System.get_env("WAYLAND_DISPLAY")}.sock"
       )
 
   def run do
@@ -45,7 +45,7 @@ defmodule Rill.Control do
       try do
         {value, _} =
           Code.eval_string(
-            "import Rill.WM; import Rill.Reload, only: [reload: 0, rollback: 0]\n" <> code
+            "import Slussen.WM; import Slussen.Reload, only: [reload: 0, rollback: 0]\n" <> code
           )
 
         inspect(value, pretty: true, limit: :infinity)

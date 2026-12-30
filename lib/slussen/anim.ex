@@ -1,4 +1,4 @@
-defmodule Rill.Anim do
+defmodule Slussen.Anim do
   @moduledoc "Values that move over time: `%{from, to, start, ms}`, or just a value."
 
   def start(from, to, _now, ms) when from == to or ms <= 0, do: to

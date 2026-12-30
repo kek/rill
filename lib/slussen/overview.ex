@@ -1,4 +1,4 @@
-defmodule Rill.Overview do
+defmodule Slussen.Overview do
   @moduledoc "Where each window goes when all of them are shown at once. Pure."
 
   @doc """
