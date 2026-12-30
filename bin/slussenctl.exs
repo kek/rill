@@ -20,7 +20,7 @@ end
 case System.argv() do
   [] ->
     Stream.repeatedly(fn -> IO.gets("slussen> ") end)
-    |> Enum.take_while(&is_binary/1)
+    |> Stream.take_while(&is_binary/1)
     |> Enum.each(&if(String.trim(&1) != "", do: send_code.(&1)))
 
   ["reload"] ->
