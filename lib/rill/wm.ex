@@ -619,7 +619,7 @@ defmodule Rill.WM do
         else: s
 
     s = Enum.reduce(s.effects, %{s | effects: []}, &effect/2)
-    cursor(remember(%{s | signature: signature(s)}))
+    %{s | signature: signature(s)} |> remember() |> cursor_size() |> cursor()
   end
 
   defp effect({:spawn, command}, s) do
@@ -1066,7 +1066,7 @@ defmodule Rill.WM do
   defp stacking(s) do
     windows = for v <- s.view.windows, is_map_key(s.windows, v.id), do: {:window, v.id}
 
-    small = for {id, _} <- pictures(s), part <- [:edge, :thumb], do: {part, id}
+    small = for id <- pictures(s), part <- [:edge, :thumb], do: {part, id}
     small = if small == [], do: [], else: [:shade | small]
 
     order =
@@ -1176,7 +1176,10 @@ defmodule Rill.WM do
 
   ## The overview: pictures that move from the windows to their places and back
 
-  defp pictures(%{thumbs: %{boxes: boxes}}), do: Enum.sort(boxes)
+  # Lowest first, like the windows themselves.
+  defp pictures(%{thumbs: %{boxes: boxes}} = s),
+    do: for(v <- s.view.windows, is_map_key(boxes, v.id), do: v.id)
+
   defp pictures(_), do: []
 
   defp pictured?(%{thumbs: %{boxes: boxes}}, id), do: is_map_key(boxes, id)
@@ -1244,7 +1247,7 @@ defmodule Rill.WM do
         s = ui_solid(s, {:edge, v.id}, {x - m, y - m, bw + 2 * m, bh + 2 * m}, rgba(color), 1.0)
 
         case picture do
-          {buffer, size} -> ui_picture(s, {:thumb, v.id}, rect, buffer, size)
+          {buffer, size} -> ui_picture(s, {:thumb, v.id}, rect, buffer, size, w.size)
           _ -> ui_solid(s, {:thumb, v.id}, rect, rgba(c.menu_bg), 1.0)
         end
     end
@@ -1259,7 +1262,16 @@ defmodule Rill.WM do
 
   defp rounded({x, y, w, h}), do: {round(x), round(y), max(round(w), 1), max(round(h), 1)}
 
-  defp ui_picture(s, key, rect, buffer, size) do
+  # River also counts invisible parts of a program above and to the left of its
+  # window, as Firefox has, so the window is what is at the bottom right.
+  defp ui_picture(s, key, rect, buffer, {pw, ph} = size, {ww, wh}) do
+    {cw, ch} = {min(ww, pw), min(wh, ph)}
+
+    s =
+      if s.ui[key].sent,
+        do: s,
+        else: req(s, s.ui[key].viewport, :set_source, [pw - cw, ph - ch, cw, ch])
+
     case s.ui[key].sent do
       %{rect: ^rect, picture: ^buffer} -> s
       %{picture: ^buffer} -> ui_commit(s, key, %{rect: rect, picture: buffer, alpha: 1.0}, nil, nil)
@@ -1403,6 +1415,19 @@ defmodule Rill.WM do
     {s, buffer} = create(s, pool, :create_buffer, [:new, 0, w, h, w * 4, 1])
     {req(put_in(s.buffers[buffer], true), pool, :destroy), buffer}
   end
+
+  # River's own cursor, and through the environment that of the programs we start.
+  defp cursor_size(%{seat: %{obj: obj}, config: %{cursor: size}} = s) do
+    if Map.get(s, :cursor_size) == size do
+      s
+    else
+      theme = System.get_env("XCURSOR_THEME", "default")
+      System.put_env("XCURSOR_SIZE", to_string(size))
+      s |> req(obj, :set_xcursor_theme, [theme, size]) |> Map.put(:cursor_size, size)
+    end
+  end
+
+  defp cursor_size(s), do: s
 
   defp cursor(%{seat: %{shape: shape}} = s) when shape != nil do
     view = s.view

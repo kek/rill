@@ -12,6 +12,8 @@ defmodule Rill.Config do
       # How far outside the border the mouse still grabs it.
       grab: 8,
       font: 18,
+      # The size of the mouse cursor.
+      cursor: 24,
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
@@ -94,6 +96,7 @@ defmodule Rill.Config do
     for {k, _} <- config.keys, do: Rill.Keys.parse(k)
     for {k, _} <- config.pointer, do: button(k)
     true = is_integer(config.border) and config.border >= 0
+    true = config.cursor in 1..512
     {:module, _} = Code.ensure_loaded(config.policy)
     config
   end
