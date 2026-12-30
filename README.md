@@ -92,5 +92,8 @@ descriptors included. Requests and events are generated from the XML files in
 Most of them need no screen. The rest start a real river without one, and use a
 virtual mouse and keyboard in it; they need `river` and `foot`.
 
+Rill is under the [MIT license](LICENSE). The protocol files in `priv/protocol`
+carry their own notices.
+
 The menu font is [Terminus](https://terminus-font.sourceforge.net), under the
 license in `priv/font/OFL.TXT`.
