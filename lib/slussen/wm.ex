@@ -53,6 +53,7 @@ defmodule Slussen.WM do
     "left" => {:select_side, -1},
     "right" => {:select_side, 1}
   }
+  @arrows ~w(up down left right)
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -854,13 +855,21 @@ defmodule Slussen.WM do
           into: %{},
           do: {{:key, sym, mods}, action}
 
+    # Shift with the arrows, also with Alt or Super still down.
+    shifted =
+      for k <- @arrows,
+          mods <- [1, 9, 65],
+          {sym, _} = Keys.parse(k),
+          into: %{},
+          do: {{:key, sym, mods}, {:shift, @modal[k]}}
+
     buttons =
       for {b, action} <- s.config.pointer,
           {code, mods} = Slussen.Config.button(b),
           into: %{},
           do: {{:button, code, mods}, action}
 
-    wanted = modal |> Map.merge(keys) |> Map.merge(buttons)
+    wanted = modal |> Map.merge(shifted) |> Map.merge(keys) |> Map.merge(buttons)
 
     s =
       Enum.reduce(s.bindings, s, fn {key, b}, s ->

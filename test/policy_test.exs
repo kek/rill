@@ -424,6 +424,89 @@ defmodule Slussen.PolicyTest do
     assert (r |> go({:closed, 3})).op == nil
   end
 
+  test "resizing with the keyboard: an edge follows its arrow, wherever the pointer is" do
+    s = three()
+    {x, y, 200, 100} = at(s, 3)
+    # The window takes every size it is asked for.
+    press = fn s, action ->
+      s = key(s, action)
+      {w, h} = s.windows[3].want
+      go(s, {:size, 3, w, h})
+    end
+
+    shift = &{:shift, &1}
+    {left, right} = {{:select_side, -1}, {:select_side, 1}}
+    {up, down} = {{:select, -1}, {:select, 1}}
+
+    for pointer <- [{:pointer, 0, 0}, {:pointer, x + 5, y + 5}, {:pointer, x + 195, y + 95}] do
+      r = s |> go(pointer) |> key(:resize_mode)
+      assert at(press.(r, right), 3) == {x, y, 248, 100}
+      assert at(press.(r, left), 3) == {x, y, 152, 100}
+      assert at(press.(r, down), 3) == {x, y, 200, 148}
+      assert at(press.(r, shift.(left)), 3) == {x - 48, y, 248, 100}
+      assert at(press.(r, shift.(right)), 3) == {x + 48, y, 152, 100}
+      assert at(press.(r, shift.(up)), 3) == {x, y - 48, 200, 148}
+      # With Super still down.
+      assert at(press.(r, {:to_output, :left}), 3) == {x - 48, y, 248, 100}
+      # All four edges, one after the other, and then the pointer.
+      all = [right, shift.(left), down, shift.(up), left] |> Enum.reduce(r, &press.(&2, &1))
+      assert at(all, 3) == {x - 48, y - 48, 248, 196}
+      assert at(key(all, :cancel), 3) == {x, y, 200, 100}
+    end
+
+    # The next key comes before the window has taken the first size.
+    r = s |> key(:resize_mode) |> key(right) |> key(shift.(left)) |> key(:accept)
+    r = r |> go({:size, 3, 248, 100}) |> go({:size, 3, 296, 100})
+    assert at(r, 3) == {x - 48, y, 296, 100}
+
+    # One that takes a little less than asked: its other edge stays where it is seen.
+    r = s |> key(:resize_mode) |> key(right) |> go({:size, 3, 243, 100}) |> key(shift.(left))
+    assert {at(r, 3), r.windows[3].want} == {{x, y, 243, 100}, {291, 100}}
+
+    # The pointer goes on from what the keys did, with the corner it is in.
+    r = s |> go({:pointer, x + 5, y + 5}) |> key(:resize_mode)
+    r = r |> go([{:op_delta, -10, 0}, {:size, 3, 210, 100}]) |> press.(right)
+    assert at(r, 3) == {x - 10, y, 258, 100}
+    assert at(go(r, [{:op_delta, -30, 0}, {:size, 3, 278, 100}]), 3) == {x - 30, y, 278, 100}
+
+    locked = s |> key(:resize_mode) |> go({:locked, true})
+    assert key(locked, shift.(left)) == locked
+
+    # Not smaller than allowed, and then the other edge does not move.
+    small = Enum.reduce(1..9, key(s, :resize_mode), fn _, s -> press.(s, shift.(right)) end)
+    {sx, _, sw, _} = at(small, 3)
+    assert sx + sw == x + 200 and sw < 200
+  end
+
+  test "resizing a snapped window with the keyboard moves the edge towards the middle" do
+    for {side, action, edge} <- [
+          {:right, {:select_side, -1}, :left},
+          {:left, {:select_side, 1}, :right},
+          {:down, {:select, -1}, :top},
+          {:up, {:select, 1}, :bottom}
+        ] do
+      s = three() |> key({:snap, side})
+      {x, y, w, h} = at(s, 3)
+      r = s |> key(:resize_mode) |> key(action)
+      {ww, wh} = r.windows[3].want
+
+      assert at(go(r, {:size, 3, ww, wh}), 3) ==
+               %{
+                 left: {x - 48, y, w + 48, h},
+                 right: {x, y, w + 48, h},
+                 top: {x, y - 48, w, h + 48},
+                 bottom: {x, y, w, h + 48}
+               }[edge]
+    end
+  end
+
+  test "shift with an arrow is just an arrow elsewhere" do
+    s = key(three(), :overview)
+    assert key(s, {:shift, {:select_side, 1}}) == key(s, {:select_side, 1})
+    m = key(three(), :move_mode)
+    assert key(m, {:shift, {:select, 1}}) == key(m, {:select, 1})
+  end
+
   test "the overview fits everything, and does not overlap" do
     :rand.seed(:exsss, {1, 2, 3})
 

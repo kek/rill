@@ -244,6 +244,19 @@ defmodule Slussen.RiverKeysTest do
     wait(fn -> get(s, "policy_state().op != nil") end)
     chord(s, [:right])
     wait(fn -> window(s, "one").want == {w + 48, h} end)
+    # Shift moves the left edge, and the right one stays. Also with Super down, which
+    # else sends it to another monitor. A terminal's size is not exactly what was asked.
+    wait(fn -> elem(window(s, "one").rect, 2) > w + 30 end)
+    {x1, _, w1, _} = window(s, "one").rect
+    chord(s, [:shift, :left])
+    wait(fn -> match?({x2, _, _, _} when x2 < x1 - 30, window(s, "one").rect) end)
+    {x2, _, w2, _} = window(s, "one").rect
+    assert x2 + w2 == x1 + w1
+    chord(s, [:super, :shift, :right])
+    wait(fn -> match?({x3, _, _, _} when x3 > x2 + 30, window(s, "one").rect) end)
+    {x3, _, w3, _} = window(s, "one").rect
+    assert x3 + w3 == x1 + w1
+    assert get(s, "policy_state().op != nil")
     move(s, {40, 710})
     wait(fn -> match?({ww, _} when ww > w + 60, window(s, "one").want) end)
     click(s)

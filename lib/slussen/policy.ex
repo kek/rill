@@ -214,12 +214,15 @@ defmodule Slussen.Policy do
   end
 
   def handle(%{op: %{kind: :resize} = op} = s, {:op_delta, dx, dy}) do
-    s = %{s | op: Map.put(op, :delta, {dx, dy})}
-    {_, _, w, h} = op.start
-    {minw, minh, maxw, maxh} = s.windows[op.id].hints
-    w = w + axis(op.edges, @west, @east, dx)
-    h = h + axis(op.edges, @top, @bottom, dy)
-    {update(s, op.id, &%{&1 | want: {limit(w, minw, maxw), limit(h, minh, maxh)}}), []}
+    # The arrow keys have already used what the pointer had moved until then.
+    {fx, fy} = Map.get(op, :from, {0, 0})
+    goal = stretch(op.start, op.edges, {dx - fx, dy - fy}, s.windows[op.id].hints)
+
+    cond do
+      not is_map_key(op, :was) -> {update(s, op.id, &%{&1 | want: size(goal)}), []}
+      op.delta == {dx, dy} -> {s, []}
+      true -> {head_for(%{s | op: Map.put(op, :delta, {dx, dy})}, goal, op.edges), []}
+    end
   end
 
   def handle(s, {:op_delta, _, _}), do: {s, []}
@@ -336,6 +339,21 @@ defmodule Slussen.Policy do
   # River reports bindings while the screen is locked too.
   def handle(%{locked: true} = s, {:key, {:locked, action}}), do: action(s, action)
   def handle(%{locked: true} = s, {:key, _}), do: {s, []}
+
+  # Shift with an arrow means something of its own only while resizing. With Super still
+  # down it is the key for another monitor.
+  def handle(%{op: %{was: _, kind: :resize}} = s, {:key, {:shift, {:select, d}}}),
+    do: {nudge(s, 0, d, true), []}
+
+  def handle(%{op: %{was: _, kind: :resize}} = s, {:key, {:shift, {:select_side, d}}}),
+    do: {nudge(s, d, 0, true), []}
+
+  def handle(%{op: %{was: _, kind: :resize}} = s, {:key, {:to_output, side}}) do
+    {dx, dy} = %{left: {-1, 0}, right: {1, 0}, up: {0, -1}, down: {0, 1}}[side]
+    {nudge(s, dx, dy, true), []}
+  end
+
+  def handle(s, {:key, {:shift, action}}), do: handle(s, {:key, action})
 
   # And on any key, which does what it always does.
   def handle(%{menu: %{help: true}} = s, {:key, action}) do
@@ -541,7 +559,8 @@ defmodule Slussen.Policy do
     end
   end
 
-  # From the corner nearest the pointer, if that is in the window.
+  # The arrows move the right and bottom edges, and with Shift the other two. The pointer
+  # moves the corner it is nearest to, if it is in the window.
   defp window_action(s, :resize_mode, id) do
     win = s.windows[id]
 
@@ -556,9 +575,13 @@ defmodule Slussen.Policy do
         if(inside? and px < mx, do: @west, else: @east) |||
           if(inside? and py < my, do: @top, else: @bottom)
 
+      # Against the right side or the bottom, only the edge towards the middle can move.
+      {h, v} = win.snap
+      keys = if(h == :right, do: @west, else: @east) ||| if(v == :down, do: @top, else: @bottom)
       was = places(s)[id]
       s = s |> activate(id) |> start_resize(id, edges)
-      {%{s | op: Map.merge(s.op, %{was: was, delta: {0, 0}})}, []}
+      more = %{was: was, delta: {0, 0}, from: {0, 0}, goal: win.rect, keys: keys}
+      {%{s | op: Map.merge(s.op, more)}, []}
     end
   end
 
@@ -966,8 +989,10 @@ defmodule Slussen.Policy do
     end
   end
 
+  defp nudge(s, dx, dy, other? \\ false)
+
   # One arrow key further, but never off every screen.
-  defp nudge(%{op: %{kind: :move} = op} = s, dx, dy) do
+  defp nudge(%{op: %{kind: :move} = op} = s, dx, dy, _) do
     {x, y, w, h} = op.start
     {ox, oy} = op.delta
     start = {x + dx * @nudge, y + dy * @nudge, w, h}
@@ -978,13 +1003,70 @@ defmodule Slussen.Policy do
       else: s
   end
 
-  # One arrow key wider, narrower, taller or lower.
-  defp nudge(%{op: op} = s, dx, dy) do
-    {x, y, w, h} = op.start
-    {minw, minh, maxw, maxh} = s.windows[op.id].hints
-    start = {x, y, limit(w + dx * @nudge, minw, maxw), limit(h + dy * @nudge, minh, maxh)}
-    {dx, dy} = op.delta
-    elem(handle(%{s | op: %{op | start: start}}, {:op_delta, dx, dy}), 0)
+  # An edge goes one arrow key in the direction of the arrow.
+  defp nudge(%{op: %{keys: keys} = op} = s, dx, dy, other?) do
+    win = s.windows[op.id]
+    keys = if other?, do: bxor(keys, @west ||| @east ||| @top ||| @bottom), else: keys
+    edges = keys &&& if(dx != 0, do: @west ||| @east, else: @top ||| @bottom)
+    from = if turns?(win.anchor, edges), do: actual(op.goal, win.rect, edges), else: op.goal
+    goal = stretch(from, edges, {dx * @nudge, dy * @nudge}, win.hints)
+    head_for(%{s | op: %{op | start: goal, from: op.delta}}, goal, edges)
+  end
+
+  # Started by an older runtime.
+  defp nudge(s, _, _, _), do: s
+
+  # Whether the side that has stayed in place until now is the one to move.
+  defp turns?(anchor, edges),
+    do:
+      ((anchor &&& @east) != 0 != ((edges &&& @west) != 0) and (edges &&& (@west ||| @east)) != 0) or
+        ((anchor &&& @bottom) != 0 != ((edges &&& @top) != 0) and
+           (edges &&& (@top ||| @bottom)) != 0)
+
+  # A terminal takes whole rows and columns, so it can be a little smaller than asked.
+  # What stays in place is then the edge one sees. One that is far off is on its way.
+  defp actual({x, y, w, h}, {rx, ry, rw, rh}, edges) do
+    near? = fn a, b -> abs(a - b) < div(@nudge, 2) end
+
+    cond do
+      (edges &&& (@west ||| @east)) != 0 and near?.(w, rw) -> {rx, y, rw, h}
+      (edges &&& (@top ||| @bottom)) != 0 and near?.(h, rh) -> {x, ry, w, rh}
+      true -> {x, y, w, h}
+    end
+  end
+
+  # Ask for the size of `goal`, with the sides opposite `edges` where they are in it. The
+  # window goes the rest of the way when it has taken the size.
+  defp head_for(s, {gx, gy, gw, gh} = goal, edges) do
+    s =
+      update(s, s.op.id, fn %{rect: {x, y, w, h}} = win ->
+        {x, across} =
+          cond do
+            (edges &&& @west) != 0 -> {gx + gw - w, @east}
+            (edges &&& @east) != 0 -> {gx, 0}
+            true -> {x, win.anchor &&& @east}
+          end
+
+        {y, down} =
+          cond do
+            (edges &&& @top) != 0 -> {gy + gh - h, @bottom}
+            (edges &&& @bottom) != 0 -> {gy, 0}
+            true -> {y, win.anchor &&& @bottom}
+          end
+
+        %{win | rect: {x, y, w, h}, want: {gw, gh}, anchor: across ||| down}
+      end)
+
+    %{s | op: Map.put(s.op, :goal, goal)}
+  end
+
+  # A rect with some of its edges moved, within the sizes the window allows.
+  defp stretch({x, y, w, h}, edges, {dx, dy}, {minw, minh, maxw, maxh}) do
+    nw = limit(w + axis(edges, @west, @east, dx), minw, maxw)
+    nh = limit(h + axis(edges, @top, @bottom, dy), minh, maxh)
+    x = if (edges &&& @west) != 0, do: x + w - nw, else: x
+    y = if (edges &&& @top) != 0, do: y + h - nh, else: y
+    {x, y, nw, nh}
   end
 
   # Dragging a maximized or snapped window gives it its old size back, under the pointer.

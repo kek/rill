@@ -101,7 +101,7 @@ defmodule Slussen.Help do
   defp describe({:snap, _}), do: {9, "Snap to a half or quarter"}
   defp describe({:to_output, _}), do: {10, "To another monitor"}
   defp describe(:move_mode), do: {10, "Move: arrows or pointer, Return"}
-  defp describe(:resize_mode), do: {10, "Resize: arrows or pointer, Return"}
+  defp describe(:resize_mode), do: {10, "Resize: arrows, Shift+arrows or pointer, Return"}
   defp describe(:hide), do: {11, "Hide"}
   defp describe(:unhide), do: {12, "Bring back"}
   defp describe(:undo), do: {13, "Undo a move, resize or hide"}
