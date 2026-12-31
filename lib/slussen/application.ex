@@ -23,6 +23,9 @@ defmodule Slussen.Application do
 
   @doc "Start what new code has and the running slussen has not."
   def start_new do
+    # There may be new dependencies.
+    Code.append_paths(Slussen.Reload.paths())
+
     with pid when is_pid(pid) <- Process.whereis(Slussen.WM),
          {_, %{} = dictionary} <- {:ok, Map.new(elem(Process.info(pid, :dictionary), 1))},
          [supervisor | _] <- dictionary[:"$ancestors"] do

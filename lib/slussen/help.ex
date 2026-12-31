@@ -104,6 +104,10 @@ defmodule Slussen.Help do
   defp describe(:resize_mode), do: {10, "Resize: arrows, Shift+arrows or pointer, Return"}
   defp describe(:new), do: {1, "New window: sweep out its place"}
   defp describe(:swap), do: {10, "Swap two windows: click on them"}
+
+  defp describe({:eyg, file}),
+    do: {10, file |> Path.basename(".eyg") |> String.replace("_", " ") |> String.capitalize()}
+
   defp describe(:hide), do: {11, "Hide"}
   defp describe(:unhide), do: {12, "Bring back"}
   defp describe(:undo), do: {13, "Undo a move, resize or hide"}

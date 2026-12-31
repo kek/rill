@@ -55,6 +55,8 @@ defmodule Slussen.Policy do
           # The program that waits for the user, see `Slussen.Interaction`: what it is,
           # its answers so far, what it asks for now, and where a sweep started.
           running: nil,
+          # How many in EYG have been started, to tell them apart.
+          programs: 0,
           switcher: nil,
           # All windows at once, small: `%{selected: id}`.
           overview: nil,
@@ -302,6 +304,10 @@ defmodule Slussen.Policy do
       s.running && button != @left ->
         {%{s | running: nil}, []}
 
+      # One in EYG that is thinking.
+      s.running && s.running.asks == nil ->
+        {s, []}
+
       s.running && s.running.asks == :sweep ->
         {%{s | running: %{s.running | from: at}}, []}
 
@@ -406,6 +412,15 @@ defmodule Slussen.Policy do
   def handle(%{switcher: %{}} = s, {:mods, mods}) when (mods &&& @alt) == 0, do: {commit(s), []}
   def handle(s, {:mods, _}), do: {s, []}
 
+  # From a program in EYG, see `Slussen.Eyg`. Not from one that has been given up.
+  def handle(%{running: %{program: {:eyg, _, id}} = running} = s, {:program, id, event}) do
+    case event do
+      :done -> {%{s | running: nil}, []}
+      {:ask, n, request} when n == length(running.answers) + 1 -> asked(s, request)
+      _ -> {s, []}
+    end
+  end
+
   # From an older or newer runtime.
   def handle(s, _unknown), do: {s, []}
 
@@ -440,6 +455,13 @@ defmodule Slussen.Policy do
 
   def action(s, program) when program in [:new, :swap],
     do: start(%{s | menu: nil, switcher: nil, op: nil, overview: nil}, {program, []})
+
+  def action(%{locked: true} = s, {:eyg, _}), do: {s, []}
+
+  def action(s, {:eyg, file}) do
+    s = %{s | menu: nil, switcher: nil, op: nil, overview: nil, programs: s.programs + 1}
+    start(s, {:eyg, file, s.programs})
+  end
 
   def action(s, :terminal), do: {s, [{:spawn, s.config.terminal}]}
   def action(s, {:spawn, command}), do: {s, [{:spawn, command}]}
@@ -618,20 +640,25 @@ defmodule Slussen.Policy do
     go_on(%{s | running: running})
   end
 
+  # It is told the answers through the view, and says what it asks for next.
+  defp go_on(%{running: %{program: {:eyg, _, _}}} = s),
+    do: {%{s | running: %{s.running | asks: nil}}, []}
+
   # Until it is done or has to wait for the user.
-  defp go_on(%{running: %{program: program, answers: answers} = running} = s) do
+  defp go_on(%{running: %{program: program, answers: answers}} = s) do
     case Interaction.next(program, answers) do
-      :done ->
-        {%{s | running: nil}, []}
-
-      {:ask, request} when request == :sweep or elem(request, 0) == :pick_window ->
-        {%{s | running: %{running | asks: request}}, []}
-
-      {:ask, request} ->
-        {answer, s, effects} = perform(s, request)
-        {s, more} = answer(s, answer)
-        {s, effects ++ more}
+      :done -> {%{s | running: nil}, []}
+      {:ask, request} -> asked(s, request)
     end
+  end
+
+  defp asked(s, request) when request == :sweep or elem(request, 0) == :pick_window,
+    do: {%{s | running: %{s.running | asks: request}}, []}
+
+  defp asked(s, request) do
+    {answer, s, effects} = perform(s, request)
+    {s, more} = answer(s, answer)
+    {s, effects ++ more}
   end
 
   defp perform(s, {:rect, id}), do: {s.windows[id][:rect], s, []}
@@ -1471,6 +1498,13 @@ defmodule Slussen.Policy do
       switcher: if(s.switcher, do: row(s)),
       cursor: if(s.running, do: :crosshair, else: :default),
       list: list(s),
+      # Runs as long as it is here.
+      program:
+        with %{program: {:eyg, file, id}, answers: answers} <- s.running do
+          %{id: id, file: file, answers: answers}
+        else
+          _ -> nil
+        end,
       outline: if(s.running && s.running.from, do: sweep(s.running.from, s.pointer)),
       keys:
         cond do

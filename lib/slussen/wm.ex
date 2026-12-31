@@ -129,6 +129,8 @@ defmodule Slussen.WM do
       frame: false,
       callback: nil,
       snapshot: nil,
+      # The program in EYG that was last run: its id, code and how many answers it had.
+      program: nil,
       # The pictures that are shown, and since when Alt+Tab has been held.
       thumbs: nil,
       held_since: nil
@@ -164,6 +166,15 @@ defmodule Slussen.WM do
     spawn(&Slussen.Application.start_new/0)
     {:noreply, %{s | p: s.config.policy.migrate(s.p)} |> poke() |> flush()}
   end
+
+  # From `Slussen.Eyg`.
+  def handle_info({:program, _, {:say, text}}, s) do
+    Slussen.Reload.notify(text)
+    {:noreply, s}
+  end
+
+  def handle_info({:program, _, _} = event, s),
+    do: {:noreply, s |> tell(event) |> poke() |> flush()}
 
   def handle_info(_, s), do: {:noreply, s}
 
@@ -698,7 +709,29 @@ defmodule Slussen.WM do
         else: s
 
     s = Enum.reduce(s.effects, %{s | effects: []}, &effect/2)
+    s = program(Map.get(s, :program), s.view[:program], s)
     %{s | signature: signature(s)} |> remember() |> cursor_size() |> cursor()
+  end
+
+  # Run again each time there is a new answer. The code is from when it started.
+  defp program(_, nil, s), do: Map.put(s, :program, nil)
+
+  defp program(%{id: id, code: code} = now, %{id: id, answers: answers} = want, s) do
+    n = length(answers)
+    if n != now.answers, do: Slussen.Eyg.run(id, want.file, code, answers)
+    Map.put(s, :program, %{now | answers: n})
+  end
+
+  defp program(_, %{id: id, file: file} = want, s) do
+    case File.read(Path.expand(file)) do
+      {:ok, code} ->
+        program(%{id: id, code: code, answers: nil}, want, s)
+
+      {:error, reason} ->
+        send(self(), {:program, id, {:say, "#{file}: #{:file.format_error(reason)}"}})
+        send(self(), {:program, id, :done})
+        s
+    end
   end
 
   defp effect({:spawn, command}, s) do

@@ -903,6 +903,46 @@ defmodule Slussen.PolicyTest do
     assert_raise KeyError, fn -> Interaction.next({:version, []}, []) end
   end
 
+  test "a program in EYG, which runs outside" do
+    s = three()
+    [r1, r2, r3] = for id <- 1..3, do: at(s, id)
+    click = fn s, {x, y, _, _} -> go(s, {:desktop, :press, @left, {x + 5, y + 5}}) end
+    ask = fn s, n, request -> go(s, {:program, s.programs, {:ask, n, request}}) end
+    assert Policy.view(s).program == nil
+    assert Policy.view(key(s, :swap)).program == nil
+
+    s = key(s, {:eyg, "swap.eyg"})
+    assert %{file: "swap.eyg", id: 1, answers: []} = Policy.view(s).program
+    # A click before it has asked for anything is no answer.
+    assert click.(s, r1) |> Policy.view() |> Map.get(:program) == Policy.view(s).program
+
+    s = s |> ask.(1, {:pick_window, []}) |> click.(r1)
+    assert Policy.view(s).program.answers == [1]
+    # Neither is the same question again.
+    assert ask.(s, 1, {:pick_window, []}).running == s.running
+    s = s |> ask.(2, {:pick_window, [1]}) |> click.(r3)
+    s = s |> ask.(3, {:rect, 1}) |> ask.(4, {:rect, 99})
+    assert Policy.view(s).program.answers == [1, 3, r1, nil]
+
+    bad = ask.(s, 5, {:plan, [{:place, 1, r3}, {:place, 99, r1}]})
+    assert {:error, "no such window" <> _} = List.last(bad.running.answers)
+    assert at(bad, 1) == r1
+    done = ask.(s, 5, {:plan, [{:place, 1, r3}, {:place, 3, r1}]})
+    assert List.last(done.running.answers) == :ok
+    assert {at(done, 1), at(done, 2), at(done, 3)} == {r3, r2, r1}
+    assert go(done, {:program, 1, :done}).running == nil
+
+    # A sweep, and giving up. What was given up says no more.
+    s = s |> key({:eyg, "x"}) |> ask.(1, :sweep) |> go({:desktop, :press, @left, {10, 10}})
+    assert go(s, {:desktop, :release, @left, {210, 110}}).running.answers == [{10, 10, 200, 100}]
+    assert go(s, {:program, 1, :done}).running == s.running
+    given_up = key(s, :cancel)
+    assert Policy.view(given_up).program == nil
+    assert ask.(given_up, 1, {:plan, [{:place, 1, r3}]}) == given_up
+    assert go(s, {:locked, true}).running == nil
+    assert key(go(s, {:locked, true}), {:eyg, "x"}).running == nil
+  end
+
   test "a program can pick the window" do
     s = three() |> go({:title, 2, "a\tb\nc"})
     assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
@@ -955,7 +995,7 @@ defmodule Slussen.PolicyTest do
 
     actions =
       Map.values(config.keys) ++
-        [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide, :new, :swap]
+        [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide, :new, :swap, {:eyg, "x"}]
 
     pick = &Enum.random/1
     at = fn -> {:rand.uniform(1100) - 50, :rand.uniform(900) - 50} end

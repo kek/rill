@@ -1,0 +1,14 @@
+// Swap two windows: click on one, then on the other.
+let or = (result, instead) -> { match result { Ok(value) -> { value } Error(_) -> { instead } } }
+let nowhere = {x: 0, y: 0, width: 0, height: 0}
+
+let a = or(perform PickWindow([]), 0)
+let b = or(perform PickWindow([a]), 0)
+let at_a = or(perform Rect(a), nowhere)
+let at_b = or(perform Rect(b), nowhere)
+
+// Refused as a whole if one of them has been closed meanwhile.
+match perform Plan([{window: a, rect: at_b}, {window: b, rect: at_a}]) {
+  Ok(_) -> { "" }
+  Error(reason) -> { reason }
+}

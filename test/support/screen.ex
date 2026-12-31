@@ -57,7 +57,7 @@ defmodule Slussen.Test.Screen do
     echo "$WAYLAND_DISPLAY" > #{dir}/display.new && mv #{dir}/display.new #{dir}/display
     export SLUSSEN_SRC=#{root}
     while :; do
-      MIX_ENV=prod SLUSSEN_RUN=1 elixir -pa $SLUSSEN_SRC/_build/prod/lib/slussen/ebin --no-halt -e 'Application.ensure_all_started(:slussen, :permanent)' >> #{dir}/slussen.log 2>&1
+      MIX_ENV=prod SLUSSEN_RUN=1 elixir -pa "$SLUSSEN_SRC/_build/prod/lib/*/ebin" --no-halt -e 'Application.ensure_all_started(:slussen, :permanent)' >> #{dir}/slussen.log 2>&1
       sleep 0.3
     done
     """)

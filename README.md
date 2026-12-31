@@ -37,7 +37,7 @@ Nothing needs the mouse. A key can also go to a window by name, or start the
 program when there is none: `"super+b" => {:find, "firefox", "firefox"}`.
 
 `:swap` and `:new`, as in the menu, have no keys unless you give them some:
-`"super+s" => :swap`.
+`"super+s" => :swap`. So does an interaction of your own, see [Programs in EYG](#programs-in-eyg).
 
 `{:pick_with, command}` lets a program such as fuzzel choose a window: it gets them
 in `$SLUSSEN_WINDOWS`, one per line (id, app id and title, with tabs between), and
@@ -55,11 +55,16 @@ You need Linux and:
   window manager built in and do not work; check with `river -version`.
 - Elixir 1.18 or newer, on Erlang/OTP 27 or newer. `elixir` and `mix` must be on
   the `PATH`.
+- [Gleam](https://gleam.run/getting-started/installing/), to compile the parts that run
+  [EYG](#programs-in-eyg).
 - [foot](https://codeberg.org/dnkl/foot), or set another `terminal` (below).
 
 Then get slussen and start river with it, from a text console (Ctrl+Alt+F3, say):
 
     git clone https://github.com/kek/slussen ~/src/slussen
+    cd ~/src/slussen
+    mix local.hex && mix archive.install hex mix_gleam
+    MIX_ENV=prod mix deps.get
     river -c ~/src/slussen/bin/slussen
 
 The first start takes a little longer, since it compiles. Then there is an empty
@@ -173,7 +178,7 @@ running as you can use it to run code, as it could in other ways already.
 All of it is plain data. `Slussen.WM` turns what river says into events, and makes
 river match the view: it sends only differences, and animates between them. So the
 policy can be swapped (`policy:` in the config) for another module, or for one that
-runs programs in some other language, such as EYG. None of that exists yet.
+does it in some other way.
 
 A program that arranges windows gets `desktop()`, a snapshot, and answers with a
 plan, which is checked first and then applied in one go, as one step for undo:
@@ -198,10 +203,31 @@ The policy does what is asked, or waits for the user. Escape, another button or 
 locked screen ends it, and the program need not know. Each program has a list of what it
 may ask for: this one cannot start or close anything.
 
+### Programs in EYG
+
+An interaction can also be written in [EYG](https://eyg.run), in a file of its own. *Swap* is
+in `priv/eyg/swap.eyg` that way too:
+
+    let a = or(perform PickWindow([]), 0)
+    let b = or(perform PickWindow([a]), 0)
+    let at_a = or(perform Rect(a), nowhere)
+    let at_b = or(perform Rect(b), nowhere)
+    match perform Plan([{window: a, rect: at_b}, {window: b, rect: at_a}]) { ... }
+
+Give it a key in the config:
+
+    "super+s" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
+
+The file is read each time it starts. A program can use `PickWindow`, `Sweep`, `Rect` and `Plan`,
+which are described in `Slussen.Eyg`. One that asks for anything else is refused before
+it runs, so it can arrange windows and nothing more. What is wrong with it is shown as a
+notification.
+
 `Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
 descriptors included. Requests and events are generated from the XML files in
-`priv/protocol` at compile time. There is no C, and nothing
-else is needed to run it (ExDoc is only for making the documentation).
+`priv/protocol` at compile time. There is no C.
+[eyg_host](https://github.com/kek/eyg_host) runs programs in EYG, and ExDoc is only for
+making the documentation.
 
 ## Tests
 

@@ -115,11 +115,14 @@ defmodule Slussen.Reload do
     end
   end
 
+  @doc "Where the code is, that of the dependencies too."
+  def paths, do: Path.wildcard(Path.join(source(), "_build/prod/lib/*/ebin"))
+
   defp source, do: System.get_env("SLUSSEN_SRC") || File.cwd!()
 
   # Compared as files, since that is what the next compile writes.
   defp beams do
-    for file <- Path.wildcard(Path.join(source(), "_build/prod/lib/slussen/ebin/*.beam")),
+    for file <- Path.wildcard(Path.join(source(), "_build/prod/lib/*/ebin/*.beam")),
         into: %{},
         do: {file |> Path.basename(".beam") |> String.to_atom(), File.read!(file)}
   end
@@ -132,7 +135,8 @@ defmodule Slussen.Reload do
   end
 
   # With busctl, which comes with systemd; notify-send is often not installed.
-  defp notify(text) do
+  @doc "Shows it to the user."
+  def notify(text) do
     to = ~w(org.freedesktop.Notifications /org/freedesktop/Notifications)
     call = to ++ ~w(org.freedesktop.Notifications Notify susssasa{sv}i)
 

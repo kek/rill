@@ -460,6 +460,38 @@ defmodule Slussen.RiverInteractionTest do
   end
 end
 
+defmodule Slussen.RiverEygTest do
+  use ExUnit.Case, async: true
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
+
+  test "swapping two windows with a program in EYG" do
+    s = screen(config: "%{}")
+    %{id: one} = spawn_window(s, "one")
+    %{id: two} = spawn_window(s, "two")
+    get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}, {:place, #{two}, {700, 100, 500, 400}}])")
+    wait(fn -> match?({700, 100, w, _} when w > 460, window(s, "two").rect) end)
+    wait(fn -> match?({50, 60, w, _} when w in 370..400, window(s, "one").rect) end)
+    program = fn -> get(s, ":sys.get_state(Slussen.WM).program") end
+    asks = fn -> get(s, "policy_state().running[:asks]") end
+    swap = ~s|action({:eyg, "#{File.cwd!()}/priv/eyg/swap.eyg"})|
+
+    get(s, swap)
+    wait(fn -> asks.() == {:pick_window, []} end)
+    chord(s, [:esc])
+    wait(fn -> program.() == nil end)
+
+    get(s, swap)
+    wait(fn -> asks.() == {:pick_window, []} end)
+    s |> move({100, 100}) |> click()
+    wait(fn -> asks.() == {:pick_window, [one]} end)
+    s |> move({800, 200}) |> click()
+    wait(fn -> program.() == nil end)
+    wait(fn -> match?({700, 100, w, _} when w > 460, window(s, "one").rect) end)
+    wait(fn -> match?({50, 60, w, _} when w in 370..400, window(s, "two").rect) end)
+  end
+end
+
 defmodule Slussen.RiverColorsTest do
   use ExUnit.Case, async: true
   use Slussen.RiverTest.Case
@@ -563,7 +595,7 @@ defmodule Slussen.RiverReloadTest do
     src = Path.join(System.tmp_dir!(), "slussen-src-#{System.pid()}")
     File.mkdir_p!(src)
 
-    for f <- ~w(lib priv mix.exs _build/prod),
+    for f <- ~w(lib priv mix.exs mix.lock deps _build/prod),
         do:
           (
             File.mkdir_p!(Path.dirname("#{src}/#{f}"))
