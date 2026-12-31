@@ -507,6 +507,32 @@ defmodule Slussen.PolicyTest do
     assert key(m, {:shift, {:select, 1}}) == key(m, {:select, 1})
   end
 
+  test "every color and opacity is in the README, with its default" do
+    defaults = Slussen.Config.defaults()
+
+    rows =
+      for [_, key, value] <- Regex.scan(~r/^\| `(\w+)` \| `([\w.]+)` \|/m, File.read!("README.md")),
+          do: {String.to_atom(key), value |> Code.eval_string() |> elem(0)}
+
+    assert Enum.sort(rows) ==
+             Enum.sort(Map.to_list(defaults.colors) ++ Map.to_list(defaults.opacity))
+  end
+
+  test "colors and opacity are added to the defaults, and must make sense" do
+    merge = &Slussen.Config.merge(Slussen.Config.defaults(), &1)
+    config = merge.(%{colors: %{shade: 0xFF0000}, opacity: %{outline: 1}})
+    assert {config.colors.shade, config.colors.outline} == {0xFF0000, 0xDD0000}
+    assert config.opacity == %{outline: 1, overview_shade: 0.5, switcher_shade: 0.3}
+
+    for bad <- [
+          %{colors: %{shade: 0x1000000}},
+          %{colors: %{shade: "red"}},
+          %{opacity: %{outline: 1.1}},
+          %{opacity: %{outline: nil}}
+        ],
+        do: assert_raise(RuntimeError, ~r/(shade|outline) cannot be/, fn -> merge.(bad) end)
+  end
+
   test "the overview fits everything, and does not overlap" do
     :rand.seed(:exsss, {1, 2, 3})
 

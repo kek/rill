@@ -2,7 +2,8 @@ defmodule Slussen.Config do
   @moduledoc """
   Defaults, and the user's `~/.config/slussen/config.exs`: an Elixir file whose
   last expression is a map with the settings to change. `keys` are merged into
-  the default ones (`nil` removes one), everything else replaces.
+  the default ones (`nil` removes one), and so are `colors`, `opacity`, `pointer` and
+  `help`. Everything else replaces.
   """
 
   def defaults do
@@ -17,6 +18,7 @@ defmodule Slussen.Config do
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
+      # What each one is for is in the README.
       colors: %{
         focused: 0x55AAAA,
         unfocused: 0x9EEEEE,
@@ -30,8 +32,11 @@ defmodule Slussen.Config do
         # The row of windows while Alt+Tab is held: see-through, on dark.
         switcher_bg: 0x4A4A4A,
         switcher_fg: 0xFFFFFF,
-        switcher_edge: 0x808080
+        switcher_edge: 0x808080,
+        shade: 0x000000
       },
+      # From 0, invisible, to 1, solid.
+      opacity: %{outline: 0.3, overview_shade: 0.5, switcher_shade: 0.3},
       keys: %{
         "super+return" => :terminal,
         "super+q" => :close,
@@ -93,7 +98,7 @@ defmodule Slussen.Config do
   def merge(base, user) do
     config =
       Map.merge(base, user, fn
-        k, a, b when k in [:keys, :colors, :pointer, :help] -> Map.merge(a, b)
+        k, a, b when k in [:keys, :colors, :opacity, :pointer, :help] -> Map.merge(a, b)
         _, _, b -> b
       end)
 
@@ -101,11 +106,16 @@ defmodule Slussen.Config do
     # Fail here, where the old config can stay, rather than when it is used.
     for {k, _} <- config.keys, do: Slussen.Keys.parse(k)
     for {k, _} <- config.pointer, do: button(k)
+    for {k, c} <- config.colors, do: valid(k, c, is_integer(c) and c in 0..0xFFFFFF)
+    for {k, o} <- config.opacity, do: valid(k, o, is_number(o) and o >= 0 and o <= 1)
     true = is_integer(config.border) and config.border >= 0
     true = config.cursor in 1..512
     {:module, _} = Code.ensure_loaded(config.policy)
     config
   end
+
+  defp valid(_, _, true), do: :ok
+  defp valid(key, value, false), do: raise("#{key} cannot be #{inspect(value)}")
 
   def button(text) do
     {mods, [button]} = text |> String.split("+") |> Enum.split(-1)

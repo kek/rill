@@ -418,6 +418,52 @@ defmodule Slussen.RiverHideTest do
   end
 end
 
+defmodule Slussen.RiverColorsTest do
+  use ExUnit.Case, async: true
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
+
+  test "the shade and the box for a new window, from the settings" do
+    s =
+      screen(
+        config: """
+        %{colors: %{shade: 0xFF0000, outline: 0x00FF00},
+          opacity: %{overview_shade: 0.6, switcher_shade: 0.2, outline: 0.4}}
+        """
+      )
+
+    spawn_window(s, "one")
+    spawn_window(s, "two")
+    # Premultiplied.
+    color = fn key -> get(s, ":sys.get_state(Slussen.WM).ui[#{inspect(key)}].sent[:color]") end
+
+    get(s, "action(:overview)")
+    wait(fn -> get(s, ":sys.get_state(Slussen.WM).ui[:shade][:sent] != nil") end)
+    assert color.(:shade) == {153, 0, 0, 153}
+    get(s, "action(:cancel)")
+    wait(fn -> get(s, ":sys.get_state(Slussen.WM).thumbs == nil") end)
+
+    key(s, :alt, true)
+    for d <- [true, false], do: key(s, :tab, d)
+    wait(fn -> get(s, "match?(%{kind: :switcher}, :sys.get_state(Slussen.WM).thumbs)") end)
+    wait(fn -> color.(:shade) == {51, 0, 0, 51} end)
+    key(s, :alt, false)
+
+    # Sweeping out a new window.
+    get(s, "update(&%{&1 | pick: {:new, {10, 10}}, pointer: {300, 200}})")
+    wait(fn -> color.(:outline) == {0, 102, 0, 102} end)
+
+    # With a config from before there were such settings.
+    get(
+      s,
+      ":sys.replace_state(Slussen.WM, &%{&1 | config: Map.delete(&1.config, :opacity)}) && :ok"
+    )
+
+    get(s, "update(&%{&1 | pointer: {310, 200}})")
+    wait(fn -> match?({0, g, 0, g} when g in 76..77, color.(:outline)) end)
+  end
+end
+
 defmodule Slussen.RiverReloadTest do
   use ExUnit.Case, async: true
   use Slussen.RiverTest.Case

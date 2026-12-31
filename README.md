@@ -41,7 +41,8 @@ in `$SLUSSEN_WINDOWS`, one per line (id, app id and title, with tabs between), a
 prints the id of the one to go to.
 
 Settings go in `~/.config/slussen/config.exs`, an Elixir file that ends in a map. See
-`lib/slussen/config.ex` for all of them. It is loaded again when saved.
+`lib/slussen/config.ex` for all of them, and [Colors](#colors) below. It is loaded
+again when saved.
 
 ## Getting started
 
@@ -88,6 +89,41 @@ adds a launcher:
       terminal: "ghostty",
       keys: %{"super+d" => {:spawn, "fuzzel"}}
     }
+
+### Colors
+
+Only the ones to change are needed:
+
+    %{
+      colors: %{focused: 0xFF8800, shade: 0x002030},
+      opacity: %{overview_shade: 0.7}
+    }
+
+Colors are `0xRRGGBB`:
+
+| `colors` | Default | |
+|---|---|---|
+| `focused` | `0x55AAAA` | border of the window with the focus |
+| `unfocused` | `0x9EEEEE` | border of the other windows, and the shape a closed one leaves for a moment |
+| `selected` | `0x448844` | border of the window chosen in the overview or with Alt+Tab, or being moved or resized with the keyboard |
+| `outline` | `0xDD0000` | the box that shows the size of a new window |
+| `menu_bg` | `0xEAFFEA` | background of the menu and the list of shortcuts, and of a window without a picture in the overview or while it is being hidden |
+| `menu_fg` | `0x000000` | their text |
+| `menu_hover` | `0x448844` | background of the menu row under the pointer |
+| `menu_hover_fg` | `0xEAFFEA` | its text |
+| `menu_border` | `0x88CC88` | border and separators of the menu |
+| `switcher_bg` | `0x4A4A4A` | background of the row of windows while Alt+Tab is held, and of a window without a picture there |
+| `switcher_fg` | `0xFFFFFF` | the titles in it |
+| `switcher_edge` | `0x808080` | border of the windows in it that are not chosen |
+| `shade` | `0x000000` | dims the desktop behind the overview and Alt+Tab |
+
+Opacity goes from 0, invisible, to 1, solid:
+
+| `opacity` | Default | |
+|---|---|---|
+| `outline` | `0.3` | the box that shows the size of a new window |
+| `overview_shade` | `0.5` | how much the desktop is dimmed behind the overview |
+| `switcher_shade` | `0.3` | the same while Alt+Tab is held |
 
 To have `slussenctl` everywhere, link it into a folder on your `PATH`:
 

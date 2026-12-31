@@ -1192,7 +1192,7 @@ defmodule Slussen.WM do
     s =
       case s.view.outline do
         {_, _, w, h} = rect when w > 0 and h > 0 ->
-          ui_solid(s, :outline, rect, rgba(s.config.colors.outline), 0.3)
+          ui_solid(s, :outline, rect, rgba(s.config.colors.outline), opacity(s, :outline))
 
         _ ->
           ui_hide(s, :outline)
@@ -1207,12 +1207,14 @@ defmodule Slussen.WM do
           if Anim.running?(Anim.settle(t, now)) do
             t = Anim.value(t, now)
             d = 0.3 * t
+            # In steps, to reuse buffers.
+            fade = round(8 * (1 - t)) / 16
 
             rect =
               {round(x + w * d), round(y + h * d), max(round(w * (1 - 2 * d)), 1),
                max(round(h * (1 - 2 * d)), 1)}
 
-            ui_solid(s, :ghost, rect, rgba(s.config.colors.unfocused), 0.5 * (1 - t))
+            ui_solid(s, :ghost, rect, rgba(s.config.colors.unfocused), fade)
           else
             ui_hide(%{s | ghost: nil}, :ghost)
           end
@@ -1314,7 +1316,8 @@ defmodule Slussen.WM do
 
         if want == nil and not Enum.any?(s.thumbs.boxes, fn {_, b} -> Anim.running?(b) end),
           do: end_overview(s),
-          else: ui_solid(ensure_ui(s, :shade), :shade, desktop_rect(s), {0, 0, 0, 255}, shade(want))
+          else:
+            s |> ensure_ui(:shade) |> ui_shade(if(want, do: opacity(s, :overview_shade), else: 0.0))
     end
   end
 
@@ -1346,7 +1349,7 @@ defmodule Slussen.WM do
         s = Enum.reduce([:shade, :panel], s, &ensure_ui(&2, &1))
 
         s
-        |> ui_solid(:shade, desktop_rect(s), {0, 0, 0, 255}, 0.3)
+        |> ui_shade(opacity(s, :switcher_shade))
         |> ui_solid(:panel, want.rect, rgba(s.config.colors.switcher_bg), 0.75)
 
       now - since < @hold ->
@@ -1397,8 +1400,13 @@ defmodule Slussen.WM do
     end)
   end
 
-  defp shade(nil), do: 0.0
-  defp shade(_), do: 0.5
+  # Over the desktop and its windows, behind the pictures.
+  defp ui_shade(s, alpha),
+    do: ui_solid(s, :shade, desktop_rect(s), rgba(s.config.colors[:shade] || 0), alpha)
+
+  # New code can meet a config from before there was such a setting.
+  defp opacity(s, key),
+    do: s.config[:opacity][key] || Slussen.Config.defaults().opacity[key]
 
   defp place_picture(v, s, want, now) do
     %{t: t, boxes: boxes} = s.thumbs
@@ -1636,8 +1644,7 @@ defmodule Slussen.WM do
 
   defp ui_solid(s, key, rect, color, alpha) do
     # Mixed into the colour (premultiplied), because the alpha modifier does not
-    # work on single-pixel buffers in every renderer. In steps, to reuse buffers.
-    alpha = round(alpha * 16) / 16
+    # work on single-pixel buffers in every renderer.
     color = color |> Tuple.to_list() |> Enum.map(&round(&1 * alpha)) |> List.to_tuple()
     wanted = %{rect: rect, color: color, alpha: 1.0}
 
