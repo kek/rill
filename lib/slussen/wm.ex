@@ -66,6 +66,12 @@ defmodule Slussen.WM do
   def plan(steps), do: GenServer.call(__MODULE__, {:plan, steps})
   def policy_state, do: GenServer.call(__MODULE__, :policy_state)
   def view, do: GenServer.call(__MODULE__, :view)
+
+  @doc """
+  Use the `:light` or the `:dark` colors, or `:auto` to follow the desktop. Until slussen
+  starts again, or `mode` is changed in the config.
+  """
+  def mode(mode) when mode in [:auto, :light, :dark], do: GenServer.call(__MODULE__, {:mode, mode})
   @doc "Change the policy's state with a function. For experiments."
   def update(fun), do: GenServer.call(__MODULE__, {:update, fun})
 
@@ -74,7 +80,9 @@ defmodule Slussen.WM do
   @impl true
   def init(opts) do
     Process.flag(:message_queue_data, :off_heap)
-    config = opts[:config] || Slussen.Config.defaults()
+    settings = opts[:config] || Slussen.Config.defaults()
+    config = Slussen.Config.in_mode(settings, first_mode(settings))
+    Slussen.Appearance.again()
     {:ok, conn} = Conn.connect()
     {conn, registry} = Conn.create(conn, Conn.display(), :get_registry, [:new])
     {conn, _} = Conn.create(conn, Conn.display(), :sync, [:new])
@@ -84,7 +92,11 @@ defmodule Slussen.WM do
       registry: registry,
       globals: %{},
       g: nil,
+      # As in the file, and then with the colors of the mode as `colors`.
+      settings: settings,
       config: config,
+      mode: settings.mode,
+      desktop_mode: :light,
       p: %{config.policy.new(config) | saved: load_snapshot()},
       view: nil,
       queue: [],
@@ -137,14 +149,19 @@ defmodule Slussen.WM do
     {:noreply, s}
   end
 
-  def handle_info({:config, config}, s) do
-    s = %{s | config: config}
-    s = %{s | p: config.policy.migrate(s.p)}
-    {:noreply, s |> tell({:config, config}) |> metrics() |> poke() |> flush()}
+  def handle_info({:config, settings}, s) do
+    mode = if settings.mode == s[:settings][:mode], do: s.mode, else: settings.mode
+    s = s |> Map.merge(%{settings: settings, mode: mode}) |> recolor()
+    {:noreply, s |> metrics() |> poke() |> flush()}
   end
+
+  def handle_info({:desktop_mode, mode}, s),
+    do: {:noreply, s |> Map.put(:desktop_mode, mode) |> recolor() |> poke() |> flush()}
 
   # New code is loaded. The next call into any module already uses it.
   def handle_info(:code_changed, s) do
+    # Not from here, since the supervisor could be waiting for this process.
+    spawn(&Slussen.Application.start_new/0)
     {:noreply, %{s | p: s.config.policy.migrate(s.p)} |> poke() |> flush()}
   end
 
@@ -167,6 +184,9 @@ defmodule Slussen.WM do
     e -> {:reply, {:error, Exception.message(e)}, s}
   end
 
+  def handle_call({:mode, mode}, _, s),
+    do: {:reply, :ok, s |> Map.put(:mode, mode) |> recolor() |> poke() |> flush()}
+
   def handle_call(:policy_state, _, s), do: {:reply, s.p, s}
   def handle_call(:view, _, s), do: {:reply, s.view, s}
 
@@ -176,6 +196,19 @@ defmodule Slussen.WM do
     {:reply, :ok, %{s | p: p} |> poke() |> flush()}
   rescue
     e -> {:reply, {:error, Exception.message(e)}, s}
+  end
+
+  # Until the desktop's is known.
+  defp first_mode(%{mode: :dark}), do: :dark
+  defp first_mode(_), do: :light
+
+  # Tells the policy, which chooses the colors of the borders.
+  defp recolor(s) do
+    mode = Map.get(s, :mode, :auto)
+    mode = if mode == :auto, do: Map.get(s, :desktop_mode, :light), else: mode
+    config = Slussen.Config.in_mode(Map.get(s, :settings, s.config), mode)
+    s = %{s | config: config}
+    tell(%{s | p: config.policy.migrate(s.p)}, {:config, config})
   end
 
   defp read(s) do

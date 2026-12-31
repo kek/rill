@@ -427,7 +427,7 @@ defmodule Slussen.RiverColorsTest do
     s =
       screen(
         config: """
-        %{colors: %{shade: 0xFF0000, outline: 0x00FF00},
+        %{colors: %{light: %{shade: 0xFF0000, outline: 0x00FF00}},
           opacity: %{overview_shade: 0.6, switcher_shade: 0.2, outline: 0.4}}
         """
       )
@@ -453,6 +453,50 @@ defmodule Slussen.RiverColorsTest do
     get(s, "update(&%{&1 | pick: {:new, {10, 10}}, pointer: {300, 200}})")
     wait(fn -> color.(:outline) == {0, 102, 0, 102} end)
 
+    # Dark and light, with a menu open meanwhile.
+    get(s, "action(:cancel)")
+
+    border = fn title ->
+      get(
+        s,
+        "Slussen.Anim.target(:sys.get_state(Slussen.WM).windows[#{window(s, title).id}].color)"
+      )
+    end
+
+    colors = fn key -> get(s, ":sys.get_state(Slussen.WM).config.colors.#{key}") end
+
+    [front, back] =
+      if get(s, "policy_state().focus") == window(s, "one").id, do: ~w(one two), else: ~w(two one)
+
+    assert {border.(front), border.(back)} == {{0x55, 0xAA, 0xAA}, {0x9E, 0xEE, 0xEE}}
+    get(s, "action(:menu)")
+    get(s, "send(Slussen.WM, {:desktop_mode, :dark}) && :ok")
+    wait(fn -> border.(front) == {0x66, 0xBB, 0xBB} end)
+    assert border.(back) == {0x2C, 0x50, 0x50}
+    assert get(s, "policy_state().menu != nil")
+    assert get(s, "elem(:sys.get_state(Slussen.WM).ui.list.sent.content, 4).menu_bg") == 0x182018
+    Process.sleep(300)
+    shot(s, "dark")
+    # What is asked for goes before what the desktop says.
+    get(s, "mode(:light)")
+    wait(fn -> border.(front) == {0x55, 0xAA, 0xAA} end)
+    get(s, "mode(:auto)")
+    wait(fn -> border.(front) == {0x66, 0xBB, 0xBB} end)
+    # And the file goes before that, with colors of its own.
+    File.write!("#{s.dir}/config.exs", "%{mode: :light, colors: %{light: %{shade: 1}}}")
+    wait(fn -> colors.(:shade) == 1 end)
+    assert border.(front) == {0x55, 0xAA, 0xAA}
+
+    File.write!(
+      "#{s.dir}/config.exs",
+      "%{mode: :dark, colors: %{light: %{shade: 1}, dark: %{menu_fg: 2}}}"
+    )
+
+    wait(fn -> colors.(:menu_fg) == 2 end)
+    assert colors.(:shade) == 0
+    get(s, "action(:cancel)")
+    get(s, "update(&%{&1 | pick: {:new, {10, 10}}, pointer: {300, 200}})")
+
     # With a config from before there were such settings.
     get(
       s,
@@ -460,7 +504,7 @@ defmodule Slussen.RiverColorsTest do
     )
 
     get(s, "update(&%{&1 | pointer: {310, 200}})")
-    wait(fn -> match?({0, g, 0, g} when g in 76..77, color.(:outline)) end)
+    wait(fn -> match?({a, _, _, a} when a in 76..77, color.(:outline)) end)
   end
 end
 
@@ -550,6 +594,17 @@ defmodule Slussen.RiverReloadTest do
     File.write!("#{s.dir}/config.exs", "%{border: ")
     Process.sleep(1300)
     assert get(s, "hd(view().windows).border") == 9
+
+    # A part that is missing, as after a reload that brought it, is started.
+    get(s, """
+    [sup | _] = Process.info(Process.whereis(Slussen.WM), :dictionary) |> elem(1) |> Keyword.get(:"$ancestors")
+    Supervisor.terminate_child(sup, Slussen.Appearance)
+    Supervisor.delete_child(sup, Slussen.Appearance)
+    """)
+
+    assert get(s, "Process.whereis(Slussen.Appearance) == nil")
+    get(s, "send(Slussen.WM, :code_changed) && :ok")
+    wait(fn -> get(s, "Process.whereis(Slussen.Appearance) != nil") end)
 
     # The window manager dies, in part and then entirely. Meanwhile river has the
     # windows draw title bars, which must be gone again: foot then needs less height.

@@ -95,27 +95,38 @@ adds a launcher:
 Only the ones to change are needed:
 
     %{
-      colors: %{focused: 0xFF8800, shade: 0x002030},
+      colors: %{
+        light: %{focused: 0xFF8800, shade: 0x002030},
+        dark: %{focused: 0xCC6600}
+      },
       opacity: %{overview_shade: 0.7}
     }
 
+Slussen follows the desktop's light or dark setting while it runs: there is a set of
+colors for each. The setting comes from the settings portal, which a program such as
+[darkman](https://darkman.whynothugo.nl) provides, and slussen reads it with `busctl`
+from systemd. Without those it is light. `mode: :dark` or `mode: :light` in the
+settings keeps to one of them, and so does this until slussen starts again:
+
+    slussenctl 'mode(:dark)'      # :light, or :auto to follow the desktop
+
 Colors are `0xRRGGBB`:
 
-| `colors` | Default | |
-|---|---|---|
-| `focused` | `0x55AAAA` | border of the window with the focus |
-| `unfocused` | `0x9EEEEE` | border of the other windows, and the shape a closed one leaves for a moment |
-| `selected` | `0x448844` | border of the window chosen in the overview or with Alt+Tab, or being moved or resized with the keyboard |
-| `outline` | `0xDD0000` | the box that shows the size of a new window |
-| `menu_bg` | `0xEAFFEA` | background of the menu and the list of shortcuts, and of a window without a picture in the overview or while it is being hidden |
-| `menu_fg` | `0x000000` | their text |
-| `menu_hover` | `0x448844` | background of the menu row under the pointer |
-| `menu_hover_fg` | `0xEAFFEA` | its text |
-| `menu_border` | `0x88CC88` | border and separators of the menu |
-| `switcher_bg` | `0x4A4A4A` | background of the row of windows while Alt+Tab is held, and of a window without a picture there |
-| `switcher_fg` | `0xFFFFFF` | the titles in it |
-| `switcher_edge` | `0x808080` | border of the windows in it that are not chosen |
-| `shade` | `0x000000` | dims the desktop behind the overview and Alt+Tab |
+| | `light` | `dark` | |
+|---|---|---|---|
+| `focused` | `0x55AAAA` | `0x66BBBB` | border of the window with the focus |
+| `unfocused` | `0x9EEEEE` | `0x2C5050` | border of the other windows, and the shape a closed one leaves for a moment |
+| `selected` | `0x448844` | `0x88CC88` | border of the window chosen in the overview or with Alt+Tab, or being moved or resized with the keyboard |
+| `outline` | `0xDD0000` | `0xFF5555` | the box that shows the size of a new window |
+| `menu_bg` | `0xEAFFEA` | `0x182018` | background of the menu and the list of shortcuts, and of a window without a picture in the overview or while it is being hidden |
+| `menu_fg` | `0x000000` | `0xDDEEDD` | their text |
+| `menu_hover` | `0x448844` | `0x88CC88` | background of the menu row under the pointer |
+| `menu_hover_fg` | `0xEAFFEA` | `0x101810` | its text |
+| `menu_border` | `0x88CC88` | `0x4A704A` | border and separators of the menu |
+| `switcher_bg` | `0x4A4A4A` | `0x2A2A2A` | background of the row of windows while Alt+Tab is held, and of a window without a picture there |
+| `switcher_fg` | `0xFFFFFF` | `0xFFFFFF` | the titles in it |
+| `switcher_edge` | `0x808080` | `0x606060` | border of the windows in it that are not chosen |
+| `shade` | `0x000000` | `0x000000` | dims the desktop behind the overview and Alt+Tab |
 
 Opacity goes from 0, invisible, to 1, solid:
 

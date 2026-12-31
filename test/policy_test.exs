@@ -18,7 +18,10 @@ defmodule Slussen.PolicyTest do
 
   defp desk,
     do:
-      go(Policy.new(Slussen.Config.defaults()), {:output, 1, {0, 0, 1000, 800}, {0, 30, 1000, 770}})
+      go(
+        Policy.new(Slussen.Config.in_mode(Slussen.Config.defaults(), :light)),
+        {:output, 1, {0, 0, 1000, 800}, {0, 30, 1000, 770}}
+      )
 
   defp add(s, id, opts \\ []) do
     attrs =
@@ -510,27 +513,49 @@ defmodule Slussen.PolicyTest do
   test "every color and opacity is in the README, with its default" do
     defaults = Slussen.Config.defaults()
 
-    rows =
-      for [_, key, value] <- Regex.scan(~r/^\| `(\w+)` \| `([\w.]+)` \|/m, File.read!("README.md")),
-          do: {String.to_atom(key), value |> Code.eval_string() |> elem(0)}
+    readme = File.read!("README.md")
+    value = fn text -> text |> Code.eval_string() |> elem(0) end
 
-    assert Enum.sort(rows) ==
-             Enum.sort(Map.to_list(defaults.colors) ++ Map.to_list(defaults.opacity))
+    colors =
+      for [_, key, light, dark] <-
+            Regex.scan(~r/^\| `(\w+)` \| `(0x\w+)` \| `(0x\w+)` \|/m, readme),
+          do: {String.to_atom(key), value.(light), value.(dark)}
+
+    opacity =
+      for [_, key, number] <- Regex.scan(~r/^\| `(\w+)` \| `([\d.]+)` \|/m, readme),
+          into: %{},
+          do: {String.to_atom(key), value.(number)}
+
+    assert Map.new(colors, fn {key, light, _} -> {key, light} end) == defaults.colors.light
+    assert Map.new(colors, fn {key, _, dark} -> {key, dark} end) == defaults.colors.dark
+    assert opacity == defaults.opacity
   end
 
   test "colors and opacity are added to the defaults, and must make sense" do
     merge = &Slussen.Config.merge(Slussen.Config.defaults(), &1)
-    config = merge.(%{colors: %{shade: 0xFF0000}, opacity: %{outline: 1}})
-    assert {config.colors.shade, config.colors.outline} == {0xFF0000, 0xDD0000}
+    config = merge.(%{colors: %{light: %{shade: 0xFF0000}}, opacity: %{outline: 1}})
+    assert {config.colors.light.shade, config.colors.light.outline} == {0xFF0000, 0xDD0000}
+    assert config.colors.dark == Slussen.Config.defaults().colors.dark
     assert config.opacity == %{outline: 1, overview_shade: 0.5, switcher_shade: 0.3}
 
     for bad <- [
-          %{colors: %{shade: 0x1000000}},
-          %{colors: %{shade: "red"}},
+          %{colors: %{light: %{shade: 0x1000000}}},
+          %{colors: %{light: %{shade: "red"}}},
+          %{colors: %{dark: %{shade: -1}}},
           %{opacity: %{outline: 1.1}},
           %{opacity: %{outline: nil}}
         ],
         do: assert_raise(RuntimeError, ~r/(shade|outline) cannot be/, fn -> merge.(bad) end)
+
+    assert_raise(RuntimeError, ~r/no such color: focussed/, fn ->
+      merge.(%{colors: %{dark: %{focussed: 1}}})
+    end)
+
+    assert_raise(RuntimeError, ~r/`light` and `dark`, not :focused/, fn ->
+      merge.(%{colors: %{focused: 1}})
+    end)
+
+    assert_raise(RuntimeError, ~r/mode cannot be/, fn -> merge.(%{mode: :night}) end)
   end
 
   test "the overview fits everything, and does not overlap" do
@@ -595,7 +620,7 @@ defmodule Slussen.PolicyTest do
   end
 
   test "a title is drawn whole at every scale" do
-    colors = Slussen.Config.defaults().colors
+    colors = Slussen.Config.defaults().colors.light
     text = "README.md - slussen"
 
     for scale <- [1.0, 1.25, 1.5, 1.75, 2.0], border = 2 do

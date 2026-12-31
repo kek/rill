@@ -2,7 +2,7 @@ defmodule Slussen.Config do
   @moduledoc """
   Defaults, and the user's `~/.config/slussen/config.exs`: an Elixir file whose
   last expression is a map with the settings to change. `keys` are merged into
-  the default ones (`nil` removes one), and so are `colors`, `opacity`, `pointer` and
+  the default ones (`nil` removes one), and so are both sets of `colors`, `opacity`, `pointer` and
   `help`. Everything else replaces.
   """
 
@@ -18,22 +18,41 @@ defmodule Slussen.Config do
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
+      # Which colors to use: `:light`, `:dark`, or `:auto` to follow the desktop.
+      mode: :auto,
       # What each one is for is in the README.
       colors: %{
-        focused: 0x55AAAA,
-        unfocused: 0x9EEEEE,
-        selected: 0x448844,
-        outline: 0xDD0000,
-        menu_bg: 0xEAFFEA,
-        menu_fg: 0x000000,
-        menu_hover: 0x448844,
-        menu_hover_fg: 0xEAFFEA,
-        menu_border: 0x88CC88,
-        # The row of windows while Alt+Tab is held: see-through, on dark.
-        switcher_bg: 0x4A4A4A,
-        switcher_fg: 0xFFFFFF,
-        switcher_edge: 0x808080,
-        shade: 0x000000
+        light: %{
+          focused: 0x55AAAA,
+          unfocused: 0x9EEEEE,
+          selected: 0x448844,
+          outline: 0xDD0000,
+          menu_bg: 0xEAFFEA,
+          menu_fg: 0x000000,
+          menu_hover: 0x448844,
+          menu_hover_fg: 0xEAFFEA,
+          menu_border: 0x88CC88,
+          # The row of windows while Alt+Tab is held: see-through, on dark.
+          switcher_bg: 0x4A4A4A,
+          switcher_fg: 0xFFFFFF,
+          switcher_edge: 0x808080,
+          shade: 0x000000
+        },
+        dark: %{
+          focused: 0x66BBBB,
+          unfocused: 0x2C5050,
+          selected: 0x88CC88,
+          outline: 0xFF5555,
+          menu_bg: 0x182018,
+          menu_fg: 0xDDEEDD,
+          menu_hover: 0x88CC88,
+          menu_hover_fg: 0x101810,
+          menu_border: 0x4A704A,
+          switcher_bg: 0x2A2A2A,
+          switcher_fg: 0xFFFFFF,
+          switcher_edge: 0x606060,
+          shade: 0x000000
+        }
       },
       # From 0, invisible, to 1, solid.
       opacity: %{outline: 0.3, overview_shade: 0.5, switcher_shade: 0.3},
@@ -98,20 +117,47 @@ defmodule Slussen.Config do
   def merge(base, user) do
     config =
       Map.merge(base, user, fn
-        k, a, b when k in [:keys, :colors, :opacity, :pointer, :help] -> Map.merge(a, b)
-        _, _, b -> b
+        k, a, b when k in [:keys, :opacity, :pointer, :help] ->
+          Map.merge(a, b)
+
+        :colors, a, b ->
+          colors(a, b)
+
+        _, _, b ->
+          b
       end)
 
     config = %{config | keys: Map.reject(config.keys, fn {_, action} -> action == nil end)}
     # Fail here, where the old config can stay, rather than when it is used.
     for {k, _} <- config.keys, do: Slussen.Keys.parse(k)
     for {k, _} <- config.pointer, do: button(k)
-    for {k, c} <- config.colors, do: valid(k, c, is_integer(c) and c in 0..0xFFFFFF)
+
+    for {k, c} <- Enum.concat(config.colors.light, config.colors.dark),
+        do: valid(k, c, is_integer(c) and c in 0..0xFFFFFF)
+
+    valid(:mode, config.mode, config.mode in [:auto, :light, :dark])
     for {k, o} <- config.opacity, do: valid(k, o, is_number(o) and o >= 0 and o <= 1)
     true = is_integer(config.border) and config.border >= 0
     true = config.cursor in 1..512
     {:module, _} = Code.ensure_loaded(config.policy)
     config
+  end
+
+  @doc "The config with one set of colors, `:light` or `:dark`, as its `colors`."
+  def in_mode(%{colors: %{light: _, dark: _} = colors} = config, mode),
+    do: %{config | colors: colors[mode]}
+
+  # From before there were two.
+  def in_mode(config, _), do: config
+
+  defp colors(base, user) do
+    for {mode, set} <- user, reduce: base do
+      base ->
+        is_map_key(base, mode) || raise "colors are in `light` and `dark`, not #{inspect(mode)}"
+        unknown = Map.keys(set) -- Map.keys(base[mode])
+        unknown == [] || raise "no such color: #{Enum.map_join(unknown, ", ", &to_string/1)}"
+        Map.update!(base, mode, &Map.merge(&1, set))
+    end
   end
 
   defp valid(_, _, true), do: :ok

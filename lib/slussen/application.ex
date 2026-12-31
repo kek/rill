@@ -9,13 +9,32 @@ defmodule Slussen.Application do
   def start(_, _) do
     children =
       if System.get_env("SLUSSEN_RUN") do
-        [Slussen.Reload, {Slussen.WM, []}, Slussen.Control] |> Enum.map(&child/1)
+        children()
       else
         []
       end
 
     # River keeps the windows while slussen restarts.
     Supervisor.start_link(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 10)
+  end
+
+  defp children,
+    do: Enum.map([Slussen.Reload, {Slussen.WM, []}, Slussen.Control, Slussen.Appearance], &child/1)
+
+  @doc "Start what new code has and the running slussen has not."
+  def start_new do
+    with pid when is_pid(pid) <- Process.whereis(Slussen.WM),
+         {_, %{} = dictionary} <- {:ok, Map.new(elem(Process.info(pid, :dictionary), 1))},
+         [supervisor | _] <- dictionary[:"$ancestors"] do
+      known = for {id, _, _, _} <- Supervisor.which_children(supervisor), do: id
+
+      for child <- children(),
+          spec = Supervisor.child_spec(child, []),
+          spec.id not in known,
+          do: Supervisor.start_child(supervisor, spec)
+    end
+
+    :ok
   end
 
   defp child({Slussen.WM, _}), do: %{id: Slussen.WM, start: {__MODULE__, :start_wm, []}}
