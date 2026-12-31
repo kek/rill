@@ -5,7 +5,15 @@
 #   slussenctl 'action(:menu)'   anything in Slussen.WM, or any other Elixir
 #   slussenctl                   IEx in there: h() for help, Ctrl+C twice to leave
 #   echo 1+1 | slussenctl        a line at a time
-[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,7s/^# \{0,1\}//p' "$0"; exit; }
+#   slussenctl docs              make the documentation and open it in the browser
+[ "$1" = "-h" ] || [ "$1" = "--help" ] && { sed -n '2,8s/^# \{0,1\}//p' "$0"; exit; }
+if [ "$*" = docs ]; then
+    cd "$(dirname "$(readlink -f "$0")")/.." || exit
+    # A build of its own, so that the running code is left alone.
+    export MIX_ENV=dev
+    mix deps.get && mix docs || exit
+    exec xdg-open _build/doc/index.html
+fi
 # +Bc: Ctrl+C is for the code that runs, not for this program.
 [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] &&
     exec elixir --erl "+Bc" "$(dirname "$(readlink -f "$0")")/slussenctl.exs" --iex

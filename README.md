@@ -42,6 +42,56 @@ prints the id of the one to go to.
 Settings go in `~/.config/slussen/config.exs`, an Elixir file that ends in a map. See
 `lib/slussen/config.ex` for all of them. It is loaded again when saved.
 
+## Getting started
+
+You need Linux and:
+
+- [river](https://codeberg.org/river/river) 0.5 or newer. Older ones have their
+  window manager built in and do not work; check with `river -version`.
+- Elixir 1.18 or newer, on Erlang/OTP 27 or newer. `elixir` and `mix` must be on
+  the `PATH`.
+- [foot](https://codeberg.org/dnkl/foot), or set another `terminal` (below).
+
+Then get slussen and start river with it, from a text console (Ctrl+Alt+F3, say):
+
+    git clone https://github.com/kek/slussen ~/src/slussen
+    river -c ~/src/slussen/bin/slussen
+
+The first start takes a little longer, since it compiles. Then there is an empty
+screen: Super+Return opens a terminal, a right-click the menu, Super+? shows the
+shortcuts, and Super+Ctrl+Alt+Q ends the session. You can also run the same command
+in a terminal in another Wayland session, to try it in a window; the keys that
+session uses itself will not get through.
+
+To have it every time, put this in `~/.config/river/init`, make that executable, and
+start `river` without `-c`, or choose River where you log in:
+
+    #!/bin/sh
+    # Programs to have running, each with & at the end:
+    # waybar &
+
+    # Start slussen again if it stops; the windows stay open meanwhile.
+    while kill -0 "$PPID" 2>/dev/null; do
+        ~/src/slussen/bin/slussen
+        sleep 1
+    done
+
+Slussen only manages windows. A bar, wallpaper, launcher, notifications and screen
+lock are programs of their own. The keyboard layout comes from river, which reads
+`XKB_DEFAULT_LAYOUT` (for example `XKB_DEFAULT_LAYOUT=se river`).
+
+Settings are optional. This `~/.config/slussen/config.exs` changes the terminal and
+adds a launcher:
+
+    %{
+      terminal: "ghostty",
+      keys: %{"super+d" => {:spawn, "fuzzel"}}
+    }
+
+To have `slussenctl` everywhere, link it into a folder on your `PATH`:
+
+    ln -s ~/src/slussen/bin/slussenctl ~/.local/bin/
+
 ## Changing it while it runs
 
 Edit the source, then:
@@ -51,6 +101,7 @@ Edit the source, then:
     bin/slussenctl 'policy_state()'    # any Elixir, inside the window manager
     bin/slussenctl 'action(:maximize)'
     bin/slussenctl                     # IEx in there; Ctrl+C twice to leave
+    bin/slussenctl docs                # this and the modules, in the browser
 
 Windows stay where they are. Code that does not compile changes nothing. If the
 policy crashes within a minute of a reload, the previous code is put back. If slussen
@@ -84,7 +135,8 @@ their result compared, without a screen.
 
 `Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
 descriptors included. Requests and events are generated from the XML files in
-`priv/protocol` at compile time. There is no C, and there are no dependencies.
+`priv/protocol` at compile time. There is no C, and nothing
+else is needed to run it (ExDoc is only for making the documentation).
 
 ## Tests
 
