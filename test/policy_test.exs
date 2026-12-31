@@ -116,10 +116,19 @@ defmodule Slussen.PolicyTest do
     assert {s.focus, key(s, {:cycle_app, 1}).switcher} == {nil, nil}
   end
 
-  test "with every window hidden, alt-tab brings back the last one used" do
+  test "with every window hidden, alt-tab brings back the last one hidden" do
     s = desk() |> add(1) |> add(2) |> key(:hide) |> key(:hide)
     assert s.focus == nil
-    assert (s |> key({:cycle, 1}) |> go({:mods, 0})).focus == 2
+    assert (s |> key({:cycle, 1}) |> go({:mods, 0})).focus == 1
+  end
+
+  test "hidden windows come back in the opposite order" do
+    s = three() |> add(4) |> key(:hide) |> key(:hide)
+    assert {s.focus, s.mru} == {2, [2, 1, 3, 4]}
+    s = key(s, :unhide)
+    assert {s.focus, s.windows[4].hidden} == {3, true}
+    s = key(s, :unhide)
+    assert {s.focus, s.mru} == {4, [4, 3, 2, 1]}
   end
 
   test "closing focuses the previously used window" do
@@ -614,7 +623,8 @@ defmodule Slussen.PolicyTest do
       Enum.scan(1..3, s, fn _, s -> key(s, {:select_side, 1}) end)
       |> Enum.map(& &1.overview.selected)
 
-    assert [s.overview.selected | seen] == [6, 5, 4, 3]
+    # Starting with the last one hidden.
+    assert [s.overview.selected | seen] == [3, 4, 5, 6]
     # With nothing else on the screen.
     s = desk() |> add(1) |> key(:hide) |> key(:overview)
     assert %{focus: 1, windows: %{1 => %{hidden: false}}} = key(s, :accept)

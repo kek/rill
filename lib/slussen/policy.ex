@@ -734,9 +734,12 @@ defmodule Slussen.Policy do
     end
   end
 
+  # Behind the visible windows, so that Alt+Tab goes to one of those, but before the
+  # other hidden ones, so that the last one hidden is the first to come back.
   defp hide(s, id) do
+    {hidden, visible} = s.mru |> List.delete(id) |> Enum.split_with(&s.windows[&1].hidden)
     s = update(s, id, &%{&1 | hidden: true})
-    s = %{s | mru: List.delete(s.mru, id) ++ [id], op: nil}
+    s = %{s | mru: visible ++ [id | hidden], op: nil}
     if s.focus == id, do: refocus(%{s | focus: nil}), else: s
   end
 
