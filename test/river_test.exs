@@ -77,8 +77,8 @@ defmodule Slussen.RiverMouseTest do
     s |> move({20, 20}) |> click(:right)
     %{rect: {mx, my, _, _}} = wait(fn -> get(s, "view().list") end)
     row = get(s, "policy_state().metrics.row")
-    s |> move({mx + 20, my + 2 + 6 * row + 5}) |> click()
-    wait(fn -> get(s, "policy_state().pick") == :close end)
+    s |> move({mx + 20, my + 2 + 7 * row + 5}) |> click()
+    wait(fn -> get(s, "policy_state().running[:program]") == {:on_window, [:close]} end)
     s |> move({x + 60, y + 60}) |> click()
     wait(fn -> get(s, "policy_state().windows") == %{} end)
   end
@@ -418,6 +418,48 @@ defmodule Slussen.RiverHideTest do
   end
 end
 
+defmodule Slussen.RiverInteractionTest do
+  use ExUnit.Case, async: true
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
+
+  test "sweeping out a new window, and swapping two, from the menu" do
+    # The terminal is one that the test knows the title of.
+    s = screen(config: ~s|%{terminal: "foot --config=/dev/null --title=new sleep 1000"}|)
+
+    choose = fn item ->
+      get(s, "action(:menu)")
+      list = wait(fn -> get(s, "view().list") end)
+      row = get(s, "policy_state().metrics.row")
+      {x, y, _, _} = list.rect
+      i = Enum.find_index(list.items, &(&1 == item))
+      s |> move({x + 20, y + 2 + i * row + 5}) |> click()
+      wait(fn -> get(s, "policy_state().running != nil") end)
+    end
+
+    move(s, {600, 300})
+    choose.("New")
+    drag(s, {50, 60}, {450, 360})
+    wait(fn -> window(s, "new")[:rect] end)
+    assert {50, 60, w, h} = window(s, "new").rect
+    assert w in 370..400 and h in 270..300
+
+    get(s, "plan([{:place, #{window(s, "new").id}, {50, 60, 400, 300}}])")
+    %{id: two} = spawn_window(s, "two")
+    get(s, "plan([{:place, #{two}, {700, 100, 500, 400}}])")
+    settled = fn title -> window(s, title).rect end
+    wait(fn -> match?({700, 100, w, _} when w > 460, settled.("two")) end)
+
+    choose.("Swap")
+    s |> move({100, 100}) |> click()
+    wait(fn -> get(s, "policy_state().running.answers") == [window(s, "new").id] end)
+    s |> move({800, 200}) |> click()
+    wait(fn -> get(s, "policy_state().running == nil") end)
+    wait(fn -> match?({700, 100, w, _} when w > 460, settled.("new")) end)
+    wait(fn -> match?({50, 60, w, _} when w in 370..400, settled.("two")) end)
+  end
+end
+
 defmodule Slussen.RiverColorsTest do
   use ExUnit.Case, async: true
   use Slussen.RiverTest.Case
@@ -450,11 +492,13 @@ defmodule Slussen.RiverColorsTest do
     key(s, :alt, false)
 
     # Sweeping out a new window.
-    get(s, "update(&%{&1 | pick: {:new, {10, 10}}, pointer: {300, 200}})")
+    get(s, "action(:new)")
+    s |> move({10, 10}) |> button(:left, true) |> move({300, 200})
     wait(fn -> color.(:outline) == {0, 102, 0, 102} end)
 
     # Dark and light, with a menu open meanwhile.
     get(s, "action(:cancel)")
+    button(s, :left, false)
 
     border = fn title ->
       get(
@@ -495,7 +539,8 @@ defmodule Slussen.RiverColorsTest do
     wait(fn -> colors.(:menu_fg) == 2 end)
     assert colors.(:shade) == 0
     get(s, "action(:cancel)")
-    get(s, "update(&%{&1 | pick: {:new, {10, 10}}, pointer: {300, 200}})")
+    get(s, "action(:new)")
+    s |> move({10, 10}) |> button(:left, true) |> move({300, 200})
 
     # With a config from before there were such settings.
     get(
@@ -503,7 +548,7 @@ defmodule Slussen.RiverColorsTest do
       ":sys.replace_state(Slussen.WM, &%{&1 | config: Map.delete(&1.config, :opacity)}) && :ok"
     )
 
-    get(s, "update(&%{&1 | pointer: {310, 200}})")
+    move(s, {310, 200})
     wait(fn -> match?({a, _, _, a} when a in 76..77, color.(:outline)) end)
   end
 end

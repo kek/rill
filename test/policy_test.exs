@@ -197,11 +197,14 @@ defmodule Slussen.PolicyTest do
   test "menu: press, drag to an item, release; then click a window" do
     s = desk() |> add(1) |> go([{:desktop, :press, @right, {10, 40}}])
     {x, y, _, _} = s.menu.rect
-    close = {x + 20, y + 2 + 6 * s.metrics.row + 5}
+    close = {x + 20, y + 2 + 7 * s.metrics.row + 5}
     s = go(s, [{:desktop, :motion, nil, close}, {:desktop, :release, @right, close}])
-    assert {s.menu, s.pick, Policy.view(s).desktop} == {nil, :close, :top}
+
+    assert {s.menu, s.running.program, Policy.view(s).desktop} ==
+             {nil, {:on_window, [:close]}, :top}
+
     {wx, wy, _, _} = s.windows[1].rect
-    assert {%{pick: nil}, [{:close, 1}]} = run(s, [{:desktop, :press, @left, {wx + 5, wy + 5}}])
+    assert {%{running: nil}, [{:close, 1}]} = run(s, [{:desktop, :press, @left, {wx + 5, wy + 5}}])
   end
 
   test "menu: a click keeps it open, even when it opens under the pointer" do
@@ -209,12 +212,12 @@ defmodule Slussen.PolicyTest do
       desk()
       |> go([{:desktop, :press, @right, {500, 790}}, {:desktop, :release, @right, {500, 790}}])
 
-    assert s.menu != nil and s.pick == nil
+    assert s.menu != nil and s.running == nil
     assert go(s, {:desktop, :press, @left, {10, 40}}).menu == nil
   end
 
   test "sweeping out a new window gives it that place" do
-    s = %{desk() | pick: :new}
+    s = key(desk(), :new)
 
     {s, effects} =
       run(s, [
@@ -844,6 +847,62 @@ defmodule Slussen.PolicyTest do
     assert {at(back, 3), back.windows[3].mode} == {at(big, 3), :maximized}
   end
 
+  test "swapping two windows" do
+    s = three()
+    [r1, r2, r3] = for id <- 1..3, do: at(s, id)
+    click = fn s, {x, y, _, _} -> go(s, {:desktop, :press, @left, {x + 5, y + 5}}) end
+    colors = fn s -> Map.new(Policy.view(s).windows, &{&1.id, &1.color}) end
+    selected = s.config.colors.selected
+
+    s = key(s, :swap)
+    assert %{cursor: :crosshair, desktop: :top, keys: :modal, outline: nil} = Policy.view(s)
+    one = click.(s, r1)
+    # The first one stands out while the other is chosen.
+    assert colors.(one)[1] == selected and selected not in Map.values(colors.(s))
+    done = click.(one, r3)
+    assert {at(done, 1), at(done, 2), at(done, 3)} == {r3, r2, r1}
+    assert {done.running, done.focus} == {nil, 3}
+    assert selected not in Map.values(colors.(done))
+    # One step for undo.
+    undone = key(done, :undo)
+    assert {at(undone, 1), at(undone, 3)} == {r1, r3}
+
+    # Given up, in every way there is.
+    assert key(one, :cancel).running == nil
+    assert go(one, {:locked, true}).running == nil
+    assert go(one, {:desktop, :press, @right, {5, 5}}).running == nil
+    assert go(one, {:desktop, :press, @left, {5, 795}}).running == nil
+    assert key(go(s, {:locked, true}), :swap).running == nil
+
+    # One of them closes while the program waits: nothing moves.
+    gone = one |> go({:closed, 1}) |> click.(r3)
+    assert {gone.running, at(gone, 2), at(gone, 3)} == {nil, r2, r3}
+    assert gone.history == s.history
+  end
+
+  test "a program that waits is plain data, and does not outlive a change to it" do
+    s = three()
+    {x, y, _, _} = at(s, 1)
+    s = s |> key(:swap) |> go({:desktop, :press, @left, {x + 5, y + 5}})
+    assert %{program: {:swap, []}, answers: [1], asks: {:pick_window, [1]}} = s.running
+    assert s.running == s.running |> :erlang.term_to_binary() |> :erlang.binary_to_term()
+    # Other settings are fine, other programs are not.
+    assert Policy.migrate(s).running == s.running
+    assert Policy.migrate(put_in(s.running.version, "older")).running == nil
+    assert Policy.migrate(Map.delete(s, :running)).running == nil
+  end
+
+  test "a program may only ask for what it has said" do
+    alias Slussen.Interaction
+
+    assert Interaction.next({:swap, []}, [1, 2, {0, 0, 9, 9}, nil]) ==
+             {:ask, {:plan, [{:place, 1, nil}, {:place, 2, {0, 0, 9, 9}}]}}
+
+    assert Interaction.next({:swap, []}, [1, 2, nil, nil, {:error, "x"}]) == :done
+    assert Interaction.next({:new, []}, [nil]) == {:ask, {:terminal, nil}}
+    assert_raise KeyError, fn -> Interaction.next({:version, []}, []) end
+  end
+
   test "a program can pick the window" do
     s = three() |> go({:title, 2, "a\tb\nc"})
     assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
@@ -893,7 +952,11 @@ defmodule Slussen.PolicyTest do
   test "random events never crash it or lose track of a window" do
     :rand.seed(:exsss, {1, 2, 3})
     config = Slussen.Config.defaults()
-    actions = Map.values(config.keys) ++ [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide]
+
+    actions =
+      Map.values(config.keys) ++
+        [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide, :new, :swap]
+
     pick = &Enum.random/1
     at = fn -> {:rand.uniform(1100) - 50, :rand.uniform(900) - 50} end
 

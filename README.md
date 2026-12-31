@@ -10,7 +10,7 @@ made to be rewritten while it runs.
 - A maximized window has no border and fills the screen up to the bar.
 - **Right-click the desktop** for the menu. Choose an action, then click the window
   it is for. *New* lets you sweep out where the terminal goes; a plain click leaves
-  the place to slussen. Hidden windows are listed at the bottom.
+  the place to slussen. *Swap* takes two windows, which change places. Hidden windows are listed at the bottom.
 - **Alt+Tab** goes through windows, most recently used first. Nothing is decided
   until Alt is released, so a quick tap always goes back to the previous window.
   Hold Alt to see them in a row, as pictures with titles; the left and right arrows
@@ -35,6 +35,9 @@ made to be rewritten while it runs.
 
 Nothing needs the mouse. A key can also go to a window by name, or start the
 program when there is none: `"super+b" => {:find, "firefox", "firefox"}`.
+
+`:swap` and `:new`, as in the menu, have no keys unless you give them some:
+`"super+s" => :swap`.
 
 `{:pick_with, command}` lets a program such as fuzzel choose a window: it gets them
 in `$SLUSSEN_WINDOWS`, one per line (id, app id and title, with tabs between), and
@@ -180,6 +183,20 @@ plan, which is checked first and then applied in one go, as one step for undo:
 A plan can place and focus, and nothing else: it cannot close a window or start a
 program. `Slussen.Policy.plan/2` is a pure function, so plans can also be tried, and
 their result compared, without a screen.
+
+What takes more than one step is a program that asks for one thing at a time, in
+`Slussen.Interaction`. This is all of *Swap*:
+
+    def swap do
+      a = perform({:pick_window, []})
+      b = perform({:pick_window, [a]})
+      {at_a, at_b} = {perform({:rect, a}), perform({:rect, b})}
+      perform({:plan, [{:place, a, at_b}, {:place, b, at_a}]})
+    end
+
+The policy does what is asked, or waits for the user. Escape, another button or a
+locked screen ends it, and the program need not know. Each program has a list of what it
+may ask for: this one cannot start or close anything.
 
 `Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
 descriptors included. Requests and events are generated from the XML files in

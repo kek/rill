@@ -14,6 +14,7 @@ defmodule Slussen.Policy do
   """
 
   import Bitwise
+  alias Slussen.Interaction
 
   @left 0x110
   @right 0x111
@@ -51,8 +52,9 @@ defmodule Slussen.Policy do
           pointer: {0, 0},
           op: nil,
           menu: nil,
-          # Waiting for a click: :new, :move, :resize, or an action for a window.
-          pick: nil,
+          # The program that waits for the user, see `Slussen.Interaction`: what it is,
+          # its answers so far, what it asks for now, and where a sweep started.
+          running: nil,
           switcher: nil,
           # All windows at once, small: `%{selected: id}`.
           overview: nil,
@@ -66,7 +68,14 @@ defmodule Slussen.Policy do
         state
       )
 
-    %{state | windows: Map.new(state.windows, fn {id, w} -> {id, Map.merge(@window, w)} end)}
+    running = state.running
+    running = if running && running.version == Interaction.version(), do: running
+
+    %{
+      state
+      | running: running,
+        windows: Map.new(state.windows, fn {id, w} -> {id, Map.merge(@window, w)} end)
+    }
   end
 
   ## Events
@@ -76,7 +85,7 @@ defmodule Slussen.Policy do
   def handle(s, {:pointer, x, y}), do: {%{s | pointer: {x, y}}, []}
 
   def handle(s, {:locked, true}),
-    do: {%{s | locked: true, menu: nil, pick: nil, switcher: nil, op: nil, overview: nil}, []}
+    do: {%{s | locked: true, menu: nil, running: nil, switcher: nil, op: nil, overview: nil}, []}
 
   def handle(s, {:locked, false}), do: {refocus(%{s | locked: false}), []}
 
@@ -290,14 +299,14 @@ defmodule Slussen.Policy do
         # Outside closes it; inside waits for the release.
         if menu_item(s, at) || inside?(at, s.menu.rect), do: {s, []}, else: {%{s | menu: nil}, []}
 
-      s.pick && button != @left ->
-        {%{s | pick: nil}, []}
+      s.running && button != @left ->
+        {%{s | running: nil}, []}
 
-      s.pick == :new ->
-        {%{s | pick: {:new, at}}, []}
+      s.running && s.running.asks == :sweep ->
+        {%{s | running: %{s.running | from: at}}, []}
 
-      s.pick ->
-        pick(%{s | pick: nil}, s.pick, window_at(s, at))
+      s.running ->
+        if id = window_at(s, at), do: answer(s, id), else: {%{s | running: nil}, []}
 
       button == @right ->
         {open_menu(s, at, true), []}
@@ -323,11 +332,9 @@ defmodule Slussen.Policy do
           i -> choose(%{s | menu: nil}, elem(Enum.at(menu.items, i), 1))
         end
 
-      %{pick: {:new, from}} ->
-        rect = sweep(from, at)
-        {_, _, w, h} = rect
-        big? = w >= @min and h >= @min
-        {%{s | pick: nil, pending_rect: if(big?, do: rect)}, [{:spawn, s.config.terminal}]}
+      %{running: %{asks: :sweep, from: from}} when from != nil ->
+        {_, _, w, h} = rect = sweep(from, at)
+        answer(s, if(w >= @min and h >= @min, do: rect))
 
       _ ->
         {s, []}
@@ -407,7 +414,7 @@ defmodule Slussen.Policy do
   def action(s, {:cycle, step}), do: cycle(s, step, s.mru)
   def action(s, {:cycle_app, step}), do: cycle(s, step, same_app(s))
 
-  def action(s, :cancel), do: {%{s | menu: nil, pick: nil, switcher: nil}, []}
+  def action(s, :cancel), do: {%{s | menu: nil, running: nil, switcher: nil}, []}
 
   def action(%{menu: %{}} = s, {:select, step}) do
     n = length(s.menu.items)
@@ -429,6 +436,11 @@ defmodule Slussen.Policy do
   def action(s, {:select, _}), do: {s, []}
   def action(s, {:select_side, _}), do: {s, []}
   def action(s, :accept), do: {if(s.switcher, do: commit(s), else: s), []}
+  def action(%{locked: true} = s, program) when program in [:new, :swap], do: {s, []}
+
+  def action(s, program) when program in [:new, :swap],
+    do: start(%{s | menu: nil, switcher: nil, op: nil, overview: nil}, {program, []})
+
   def action(s, :terminal), do: {s, [{:spawn, s.config.terminal}]}
   def action(s, {:spawn, command}), do: {s, [{:spawn, command}]}
   def action(s, :exit), do: {s, [:exit]}
@@ -450,14 +462,14 @@ defmodule Slussen.Policy do
     rect = {ox + max(div(ow - w, 2), 0), oy + max(div(oh - h, 2), 0), w, h}
 
     menu = %{help: true, items: items, hover: nil, rect: rect, held: false, dragged: false}
-    {%{s | menu: Map.put(menu, :opened, s.pointer), pick: nil}, []}
+    {%{s | menu: Map.put(menu, :opened, s.pointer), running: nil}, []}
   end
 
   def action(%{overview: %{}} = s, :overview), do: {%{s | overview: nil}, []}
   def action(%{locked: true} = s, :overview), do: {s, []}
 
   def action(s, :overview) do
-    s = %{s | menu: nil, pick: nil, switcher: nil, op: nil}
+    s = %{s | menu: nil, running: nil, switcher: nil, op: nil}
     selected = s.focus || List.first(s.mru)
     {if(slots(s) == %{}, do: s, else: %{s | overview: %{selected: selected}}), []}
   end
@@ -591,15 +603,60 @@ defmodule Slussen.Policy do
   # A menu item was chosen: some act at once, the others need a window.
   defp choose(s, nil), do: {s, []}
   defp choose(s, {:unhide, id}), do: action(s, {:activate, id})
-  defp choose(s, action), do: {%{s | pick: action}, []}
+  defp choose(s, program) when program in [:new, :swap], do: start(s, {program, []})
+  defp choose(s, action), do: start(s, {:on_window, [action]})
 
-  defp pick(s, _, nil), do: {s, []}
-  defp pick(s, :move, id), do: {s |> activate(id) |> start_move(id), []}
+  ## Running a `Slussen.Interaction`
 
-  defp pick(s, :resize, id),
+  defp start(s, program) do
+    running = %{program: program, version: Interaction.version(), answers: [], asks: nil, from: nil}
+    go_on(%{s | running: running})
+  end
+
+  defp answer(s, answer) do
+    running = %{s.running | answers: s.running.answers ++ [answer], from: nil}
+    go_on(%{s | running: running})
+  end
+
+  # Until it is done or has to wait for the user.
+  defp go_on(%{running: %{program: program, answers: answers} = running} = s) do
+    case Interaction.next(program, answers) do
+      :done ->
+        {%{s | running: nil}, []}
+
+      {:ask, request} when request == :sweep or elem(request, 0) == :pick_window ->
+        {%{s | running: %{running | asks: request}}, []}
+
+      {:ask, request} ->
+        {answer, s, effects} = perform(s, request)
+        {s, more} = answer(s, answer)
+        {s, effects ++ more}
+    end
+  end
+
+  defp perform(s, {:rect, id}), do: {s.windows[id][:rect], s, []}
+
+  defp perform(s, {:terminal, rect}),
+    do: {:ok, %{s | pending_rect: rect}, [{:spawn, s.config.terminal}]}
+
+  defp perform(s, {:plan, steps}) do
+    case plan(s, steps) do
+      {:ok, s} -> {:ok, s, []}
+      error -> {error, s, []}
+    end
+  end
+
+  defp perform(s, {:act, action, id}) do
+    {s, effects} = act(s, action, id)
+    {:ok, s, effects}
+  end
+
+  defp act(s, :move, id), do: {s |> activate(id) |> start_move(id), []}
+
+  defp act(s, :resize, id),
     do: {s |> activate(id) |> start_resize(id, nearest_edges(s, id)), []}
 
-  defp pick(s, action, id), do: window_action(s, action, id)
+  defp act(s, action, id), do: window_action(s, action, id)
 
   ## Menu
 
@@ -613,6 +670,7 @@ defmodule Slussen.Policy do
         {"New", :new},
         {"Move", :move},
         {"Resize", :resize},
+        {"Swap", :swap},
         {"Maximize", :maximize},
         {"Fullscreen", :fullscreen},
         {"Hide", :hide},
@@ -629,7 +687,7 @@ defmodule Slussen.Policy do
     %{
       s
       | menu: %{items: items, hover: nil, rect: rect, held: held?, dragged: false, opened: at},
-        pick: nil
+        running: nil
     }
   end
 
@@ -714,7 +772,7 @@ defmodule Slussen.Policy do
   # Starts switching among these windows. Once started, every key that switches
   # goes through the same ones, until Alt is released.
   defp cycle(s, step, ids) do
-    s = %{s | menu: nil, pick: nil}
+    s = %{s | menu: nil, running: nil}
 
     case s.switcher || %{order: ids, index: if(s.focus, do: 0, else: -1)} do
       %{order: []} ->
@@ -1376,12 +1434,14 @@ defmodule Slussen.Policy do
 
   def view(s) do
     c = s.config.colors
+    marked = with %{asks: {:pick_window, ids}} <- s.running, do: ids, else: (_ -> [])
 
     windows =
       for id <- Enum.reverse(s.stack), win = s.windows[id] do
         color =
           cond do
             match?(%{op: %{was: _, id: ^id}}, s) -> c.selected
+            id in marked -> c.selected
             id == s.focus -> c.focused
             true -> c.unfocused
           end
@@ -1406,16 +1466,16 @@ defmodule Slussen.Policy do
       focus_seq: s.focus_seq,
       op: s.op && Map.take(s.op, [:kind, :id, :edges]),
       # Takes every click while a menu is open or a window is being picked.
-      desktop: if(s.menu || s.pick || s.overview, do: :top, else: :bottom),
+      desktop: if(s.menu || s.running || s.overview, do: :top, else: :bottom),
       overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
       switcher: if(s.switcher, do: row(s)),
-      cursor: if(s.pick, do: :crosshair, else: :default),
+      cursor: if(s.running, do: :crosshair, else: :default),
       list: list(s),
-      outline: with({:new, from} <- s.pick, do: sweep(from, s.pointer), else: (_ -> nil)),
+      outline: if(s.running && s.running.from, do: sweep(s.running.from, s.pointer)),
       keys:
         cond do
           s.locked -> :locked
-          s.menu || s.pick || s.switcher || s.overview || match?(%{was: _}, s.op) -> :modal
+          s.menu || s.running || s.switcher || s.overview || match?(%{was: _}, s.op) -> :modal
           true -> :normal
         end,
       watch_mods: if(s.switcher, do: @alt, else: 0),
