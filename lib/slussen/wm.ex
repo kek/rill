@@ -1147,7 +1147,14 @@ defmodule Slussen.WM do
   end
 
   defp stacking(s) do
-    windows = for v <- s.view.windows, is_map_key(s.windows, v.id), do: {:window, v.id}
+    # One that waits to be hidden stays in front, where its picture will be. The next
+    # window has already been raised, and would show for a moment before that.
+    {leaving, rest} =
+      s.view.windows
+      |> Enum.filter(&is_map_key(s.windows, &1.id))
+      |> Enum.split_with(&(&1.hidden and is_map_key(pending(s), &1.id)))
+
+    windows = for v <- rest ++ leaving, do: {:window, v.id}
 
     parts = if switching?(s), do: [:edge, :thumb, :title], else: [:edge, :thumb]
     small = for id <- pictures(s), part <- parts, do: {part, id}
