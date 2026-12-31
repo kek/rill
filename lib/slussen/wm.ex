@@ -42,6 +42,9 @@ defmodule Slussen.WM do
   @activation "river_xdg_activation_v1"
   # Alt+Tab shows pictures only when Alt is held this long, in milliseconds.
   @hold 120
+  # How long hiding or bringing back a window may wait for its picture. After that
+  # a plain card moves instead.
+  @patience 100
   @modal %{
     "escape" => :cancel,
     "return" => :accept,
@@ -109,7 +112,9 @@ defmodule Slussen.WM do
       refresh: 60.0,
       ghost: nil,
       list_alpha: 1.0,
+      # The timer and the callback for the next step of an animation.
       frame: false,
+      callback: nil,
       snapshot: nil,
       # The pictures that are shown, and since when Alt+Tab has been held.
       thumbs: nil,
@@ -249,6 +254,11 @@ defmodule Slussen.WM do
     do: %{s | globals: Map.delete(s.globals, name)}
 
   defp wayland({_, "wl_callback", :done, _}, %{g: nil} = s), do: setup(s)
+
+  defp wayland({id, "wl_callback", :done, _}, %{callback: id} = s) do
+    if is_reference(s.frame), do: Process.cancel_timer(s.frame)
+    poke(%{s | frame: false, callback: nil})
+  end
 
   defp wayland({_, "river_window_manager_v1", :unavailable, _}, _) do
     # Not through Logger, which would not get to write it.
@@ -934,11 +944,17 @@ defmodule Slussen.WM do
 
     reveal = Anim.settle(w.reveal, now)
     goal = if v.hidden, do: 0.0, else: 1.0
-    # Nothing to show before it has a size.
+    # Not known the first time a window is seen, when it is not hidden but new.
+    turned? = Map.get(w, :hidden, v.hidden) != v.hidden
+
     reveal =
-      if w.size && Anim.target(reveal) != goal,
-        do: Anim.start(Anim.value(reveal, now), goal, now, ms(s)),
-        else: reveal
+      cond do
+        # Nothing to show before it has a size.
+        w.size == nil or Anim.target(reveal) == goal -> reveal
+        # Its picture moves instead, see `hiding/2`.
+        turned? or v.hidden -> goal
+        true -> Anim.start(Anim.value(reveal, now), goal, now, ms(s))
+      end
 
     goal = rgb(v.color)
     color = Anim.settle(w.color || goal, now)
@@ -948,7 +964,9 @@ defmodule Slussen.WM do
         do: Anim.start(Anim.value(color, now), goal, now, ms(s)),
         else: color
 
-    Map.merge(w, %{box: box, rect: v.rect, glide: v.glide, reveal: reveal, color: color})
+    w
+    |> Map.merge(%{box: box, rect: v.rect, glide: v.glide, reveal: reveal, color: color})
+    |> Map.merge(%{hidden: v.hidden, turned: turned? or Map.get(w, :turned, false)})
   end
 
   defp ms(s), do: s.config.animation
@@ -960,7 +978,7 @@ defmodule Slussen.WM do
     now = now()
     s = track(s, now)
     # First, so that a window goes in the same frame as its picture comes.
-    s = s |> switching(now) |> overview(now)
+    s = s |> switching(now) |> overview(now) |> hiding(now)
     s = Enum.reduce(s.view.windows, s, &render_window(&1, &2, now))
     s = s |> render_ui(now) |> stacking() |> cursor()
 
@@ -969,14 +987,23 @@ defmodule Slussen.WM do
         Enum.any?(s.windows, fn {_, w} ->
           Enum.any?([w.box, w.reveal, w.color], &Anim.running?/1)
         end) or
-        s.ghost != nil or waiting?(s) or Anim.running?(s.list_alpha)
+        s.ghost != nil or waiting?(s) or pending(s) != %{} or Anim.running?(s.list_alpha)
 
-    if moving? and not s.frame do
-      Process.send_after(self(), :frame, max(1, trunc(1000 / s.refresh)))
-      %{s | frame: true}
+    if moving? and s.frame == false do
+      next_frame(s)
     else
       s
     end
+  end
+
+  # River says when the screen has shown a frame, which keeps the steps even. The timer
+  # is for when it does not, as when a window covers all of the desktop or the screen
+  # is off, and leaves some room so as not to come before river.
+  defp next_frame(s) do
+    surface = s.ui.desktop.surface
+    {s, callback} = create(s, surface, :frame, [:new])
+    timer = Process.send_after(self(), :frame, ceil(1250 / s.refresh))
+    s |> req(surface, :commit) |> Map.merge(%{frame: timer, callback: callback})
   end
 
   defp render_window(v, s, now) do
@@ -989,8 +1016,14 @@ defmodule Slussen.WM do
       {bx, by, bw, bh} = Anim.value(w.box, now)
       reveal = Anim.value(w.reveal, now)
 
-      # Its picture in the overview is shown instead.
-      shown = reveal > 0 and not pictured?(s, v.id)
+      shown =
+        cond do
+          # Its picture is shown instead.
+          pictured?(s, v.id) -> false
+          # Stays as it is until there is a picture.
+          is_map_key(pending(s), v.id) -> w.shown
+          true -> reveal > 0
+        end
 
       # The part of the content to show: less of it while the window grows out
       # of its middle, or while its content does not fit its place yet.
@@ -1249,6 +1282,12 @@ defmodule Slussen.WM do
       {_, %{kind: :switcher}} ->
         s
 
+      {nil, %{kind: :hiding}} ->
+        s
+
+      {%{}, %{kind: :hiding}} ->
+        s |> end_overview() |> overview(now)
+
       {%{}, nil} ->
         s |> start_pictures(:overview) |> overview(now)
 
@@ -1262,8 +1301,8 @@ defmodule Slussen.WM do
     end
   end
 
-  defp start_pictures(s, kind) do
-    {conn, t} = Thumbs.start(s.conn, s.registry, s.globals)
+  defp start_pictures(s, kind, only \\ :all) do
+    {conn, t} = Thumbs.start(s.conn, s.registry, s.globals, only)
     Map.put(%{s | conn: conn}, :thumbs, %{kind: kind, t: t, boxes: %{}})
   end
 
@@ -1373,18 +1412,146 @@ defmodule Slussen.WM do
             else: Anim.start(Anim.value(old, now), goal, now, ms(s))
 
         s = put_in(s.thumbs.boxes[v.id], box)
-        {x, y, bw, bh} = rect = rounded(Anim.value(box, now))
-        s = s |> ensure_ui({:edge, v.id}) |> ensure_ui({:thumb, v.id})
-        c = s.config.colors
+        rect = rounded(Anim.value(box, now))
         selected? = want != nil and want.selected == v.id
-        color = if selected?, do: c.selected, else: v.color
+        color = if selected?, do: s.config.colors.selected, else: v.color
         m = if want || v.border > 0, do: s.config.border, else: 0
-        s = ui_solid(s, {:edge, v.id}, {x - m, y - m, bw + 2 * m, bh + 2 * m}, rgba(color), 1.0)
+        draw_picture(s, v.id, rect, m, color, picture)
+    end
+  end
 
-        case picture do
-          {buffer, size} -> ui_picture(s, {:thumb, v.id}, rect, buffer, size, w.size)
-          _ -> ui_solid(s, {:thumb, v.id}, rect, rgba(c.menu_bg), 1.0)
+  # With a border of `m` around it. A plain card if there is no picture.
+  defp draw_picture(s, id, {x, y, w, h} = rect, m, color, picture) do
+    s = s |> ensure_ui({:edge, id}) |> ensure_ui({:thumb, id})
+    s = ui_solid(s, {:edge, id}, {x - m, y - m, w + 2 * m, h + 2 * m}, rgba(color), 1.0)
+
+    case picture do
+      {buffer, size} -> ui_picture(s, {:thumb, id}, rect, buffer, size, s.windows[id].size)
+      _ -> ui_solid(s, {:thumb, id}, rect, rgba(s.config.colors.menu_bg), 1.0)
+    end
+  end
+
+  ## Hiding: a picture shrinks towards the bottom of the screen, and grows from there
+
+  # Windows that wait for their picture, and since when.
+  defp pending(%{thumbs: %{kind: :hiding, pending: pending}}), do: pending
+  defp pending(_), do: %{}
+
+  defp hiding(s, now) do
+    s =
+      Enum.reduce(s.view.windows, s, fn v, s ->
+        case s.windows[v.id] do
+          %{turned: true} = w -> s |> put_in([:windows, v.id, :turned], false) |> turn(w, v, now)
+          _ -> s
         end
+      end)
+
+    case Map.get(s, :thumbs) do
+      %{kind: :hiding} = o ->
+        ids = Enum.map(s.view.windows, & &1.id)
+        s = drop_pictures(s, Map.keys(o.boxes) -- ids)
+        s = update_in(s.thumbs.pending, &Map.take(&1, ids))
+        s = Enum.reduce(s.view.windows, s, &hide_step(&1, &2, now))
+        if s.thumbs.boxes == %{} and pending(s) == %{}, do: end_overview(s), else: s
+
+      _ ->
+        s
+    end
+  end
+
+  # It was hidden or brought back.
+  defp turn(s, w, v, now) do
+    thumbs = Map.get(s, :thumbs)
+
+    cond do
+      ms(s) <= 0 or w.size == nil or v.rect == nil ->
+        s
+
+      # Already as it should be, so nothing would be seen to move.
+      thumbs == nil and w.shown != v.hidden ->
+        s
+
+      thumbs == nil ->
+        s = s |> ensure_ui(:shade) |> start_pictures(:hiding, [v.identifier])
+        put_in(s.thumbs[:pending], %{v.id => now})
+
+      # The overview moves its pictures itself.
+      thumbs.kind != :hiding ->
+        s
+
+      # On its way: `hide_step/3` turns it around.
+      is_map_key(thumbs.boxes, v.id) ->
+        s
+
+      # Changed back before anything was seen of it.
+      w.shown != v.hidden ->
+        {_, s} = pop_in(s.thumbs.pending[v.id])
+        s
+
+      true ->
+        {conn, t} = Thumbs.add(s.conn, thumbs.t, v.identifier)
+        put_in(%{s | conn: conn, thumbs: %{thumbs | t: t}}.thumbs.pending[v.id], now)
+    end
+  end
+
+  defp hide_step(v, s, now) do
+    w = s.windows[v.id]
+    since = pending(s)[v.id]
+    box = s.thumbs.boxes[v.id]
+    picture = Thumbs.picture(s.thumbs.t, v.identifier)
+
+    cond do
+      box != nil ->
+        old = Anim.settle(box, now)
+        goal = if v.hidden, do: bottom(s, v), else: full_rect(s, v)
+
+        cond do
+          old == goal ->
+            drop_pictures(s, [v.id])
+
+          Anim.target(old) == goal ->
+            hide_picture(s, v, old, picture, now)
+
+          true ->
+            hide_picture(s, v, glide(s, Anim.value(old, now), goal, now), picture, now)
+        end
+
+      since != nil and (picture != nil or now - since >= @patience) ->
+        {_, s} = pop_in(s.thumbs.pending[v.id])
+        full = if v.mode == :fullscreen, do: full_rect(s, v), else: Anim.value(w.box, now)
+        {from, to} = if v.hidden, do: {full, bottom(s, v)}, else: {bottom(s, v), full}
+        hide_picture(s, v, glide(s, from, to, now), picture, now)
+
+      true ->
+        s
+    end
+  end
+
+  # Longer than other animations, since it goes further.
+  defp glide(s, from, to, now), do: Anim.start(from, to, now, div(3 * ms(s), 2), :in_out)
+
+  defp hide_picture(s, v, box, picture, now) do
+    {_, _, w, _} = rect = rounded(Anim.value(box, now))
+    {_, _, full, _} = full_rect(s, v)
+    # The border shrinks with it.
+    m = round(v.border * min(w / full, 1))
+    draw_picture(put_in(s.thumbs.boxes[v.id], box), v.id, rect, m, v.color, picture)
+  end
+
+  # A point at the bottom of the window's monitor, straight below the window.
+  defp bottom(s, v) do
+    {x, y, w, h} = full_rect(s, v)
+    {cx, cy} = {x + div(w, 2), y + div(h, 2)}
+    outputs = for {_, %{pos: {ox, oy}, size: {ow, oh}}} <- s.outputs, do: {ox, oy, ow, oh}
+
+    inside =
+      Enum.find(outputs, fn {ox, oy, ow, oh} ->
+        cx >= ox and cx < ox + ow and cy >= oy and cy < oy + oh
+      end)
+
+    case inside || List.first(outputs) do
+      nil -> {cx, y + h, 1, 1}
+      {ox, oy, ow, oh} -> {cx |> max(ox) |> min(ox + ow - 1), oy + oh - 1, 1, 1}
     end
   end
 

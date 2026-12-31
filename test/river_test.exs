@@ -305,6 +305,93 @@ defmodule Slussen.RiverKeysTest do
   end
 end
 
+defmodule Slussen.RiverHideTest do
+  use ExUnit.Case, async: true
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
+
+  test "a hidden window's picture goes to the bottom of the screen, and comes back" do
+    # Slow enough to look at on the way.
+    s = screen(config: "%{animation: 1500}")
+    %{id: one} = spawn_window(s, "one")
+    %{id: two} = spawn_window(s, "two")
+    state = fn code -> get(s, ":sys.get_state(Slussen.WM) |> then(& #{code})") end
+    shown = fn id -> state.("&1.windows[#{id}].shown") end
+    done = fn -> state.("(&1.thumbs == nil and map_size(&1.ui) == 5)") end
+    # Where the picture is, once there is a real one.
+    at = fn id ->
+      state.("(case &1.ui[{:thumb, #{id}}] do %{sent: %{picture: _, rect: r}} -> r; _ -> nil end)")
+    end
+
+    wait(fn -> shown.(one) and shown.(two) end)
+    Process.sleep(1600)
+    {x, y, w, h} = window(s, "two").rect
+
+    chord(s, [:super, :h])
+    {_, y1, w1, _} = wait(fn -> at.(two) end)
+    assert y1 >= y and w1 <= w
+    refute shown.(two)
+    assert shown.(one)
+    # Only the window that needs one has its picture taken.
+    assert state.("map_size(&1.thumbs.t.shots)") == 1
+    shot(s, "hiding")
+    wait(fn -> match?({_, y2, w2, _} when y2 > y1 and w2 < w / 2, at.(two)) end)
+
+    # Turned around halfway, it goes back from where it is.
+    chord(s, [:super, :shift, :h])
+    wait(fn -> match?({_, _, w3, _} when w3 > w / 2, at.(two)) end)
+    wait(done)
+    assert shown.(two)
+    assert window(s, "two").rect == {x, y, w, h}
+
+    # Two at once, and then one of them back from nothing.
+    chord(s, [:super, :h])
+    chord(s, [:super, :h])
+    wait(fn -> at.(one) && at.(two) end)
+    wait(done)
+    refute shown.(one) or shown.(two)
+    get(s, "action({:activate, #{two}})")
+    {_, _, w4, _} = wait(fn -> at.(two) end)
+    assert w4 < w
+    refute shown.(two)
+    wait(done)
+    assert shown.(two)
+
+    # The overview takes over from a window on its way.
+    chord(s, [:super, :h])
+    wait(fn -> at.(two) end)
+    chord(s, [:super, :grave])
+    wait(fn -> state.("(&1.thumbs != nil and &1.thumbs.kind == :overview)") end)
+    chord(s, [:esc])
+    wait(done)
+    refute shown.(two)
+
+    # Without pictures, a plain card moves instead.
+    globals = state.("&1.globals")
+
+    set = fn globals ->
+      get(
+        s,
+        ":sys.replace_state(Slussen.WM, &%{&1 | globals: #{inspect(globals, limit: :infinity)}}) && :ok"
+      )
+    end
+
+    set.(Map.reject(globals, fn {_, {i, _}} -> i == "ext_foreign_toplevel_list_v1" end))
+    get(s, "action({:activate, #{two}})")
+    wait(fn -> state.("match?(%{sent: %{color: _}}, &1.ui[{:thumb, #{two}}])") end)
+    wait(done)
+    assert shown.(two)
+    set.(globals)
+
+    # One that is closed on its way leaves nothing behind.
+    get(s, "action({:activate, #{one}})")
+    wait(fn -> at.(one) end)
+    get(s, "action(:close)")
+    wait(fn -> get(s, "map_size(policy_state().windows)") == 1 end)
+    wait(done)
+  end
+end
+
 defmodule Slussen.RiverReloadTest do
   use ExUnit.Case, async: true
   use Slussen.RiverTest.Case

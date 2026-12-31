@@ -1,10 +1,10 @@
 defmodule Slussen.Thumbs do
   @moduledoc """
-  Pictures of windows, for the overview and Alt+Tab. River copies each window into memory
+  Pictures of windows, for the overview, Alt+Tab and hiding. River copies each window into memory
   that it then shows scaled down, so the pixels never pass through slussen.
 
   Kept in the runtime's state under `:thumbs`, only while one of them is open:
-  `%{list, handles: %{obj => identifier}, shots: %{identifier => shot}}`.
+  `%{g, only, handles: %{obj => identifier}, shots: %{identifier => shot}}`.
   """
 
   alias Slussen.Wayland.Conn
@@ -15,8 +15,11 @@ defmodule Slussen.Thumbs do
   # XRGB, ARGB, XBGR and ABGR, all with four bytes for a pixel.
   @formats [1, 0, 0x34324258, 0x34324241]
 
-  @doc "Ask for a picture of every window. `nil` if river cannot do it."
-  def start(conn, registry, globals) do
+  @doc """
+  Ask for a picture of every window, or `only` of those in a list of identifiers.
+  `nil` if river cannot do it.
+  """
+  def start(conn, registry, globals, only \\ :all) do
     names = for i <- [@list, @sources, @copies], do: {i, name(globals, i)}
 
     if Enum.all?(names, &elem(&1, 1)) do
@@ -26,7 +29,7 @@ defmodule Slussen.Thumbs do
           {conn, Map.put(g, i, id)}
         end)
 
-      {conn, %{g: g, handles: %{}, shots: %{}}}
+      {conn, %{g: g, only: only, handles: %{}, shots: %{}}}
     else
       {conn, nil}
     end
@@ -46,21 +49,23 @@ defmodule Slussen.Thumbs do
 
   def picture(_, _), do: :failed
 
-  def event(conn, t, {_, "ext_foreign_toplevel_handle_v1", :identifier, [i]} = e) do
-    {conn, source} = Conn.create(conn, t.g[@sources], :create_source, [:new, elem(e, 0)])
-    {conn, session} = Conn.create(conn, t.g[@copies], :create_session, [:new, source, 0])
+  @doc "Ask for a picture of one more window, after `start/4` with a list."
+  def add(conn, nil, _), do: {conn, nil}
 
-    shot = %{
-      source: source,
-      session: session,
-      frame: nil,
-      buffer: nil,
-      size: nil,
-      formats: [],
-      state: :waiting
-    }
+  def add(conn, t, identifier) do
+    t = %{t | only: Enum.uniq([identifier | t.only])}
+    handle = Enum.find_value(t.handles, fn {obj, i} -> if i == identifier, do: obj end)
 
-    {conn, put_in(t.shots[i], shot)}
+    # Without a handle it is asked for when river tells of the window.
+    if handle && not is_map_key(t.shots, identifier),
+      do: capture(conn, t, handle, identifier),
+      else: {conn, t}
+  end
+
+  def event(conn, t, {obj, "ext_foreign_toplevel_handle_v1", :identifier, [i]}) do
+    t = put_in(t.handles[obj], i)
+    only = Map.get(t, :only, :all)
+    if only == :all or i in only, do: capture(conn, t, obj, i), else: {conn, t}
   end
 
   def event(conn, t, {_, @list, :toplevel, [obj]}), do: {conn, put_in(t.handles[obj], true)}
@@ -77,6 +82,23 @@ defmodule Slussen.Thumbs do
   end
 
   def event(conn, t, _), do: {conn, t}
+
+  defp capture(conn, t, handle, i) do
+    {conn, source} = Conn.create(conn, t.g[@sources], :create_source, [:new, handle])
+    {conn, session} = Conn.create(conn, t.g[@copies], :create_session, [:new, source, 0])
+
+    shot = %{
+      source: source,
+      session: session,
+      frame: nil,
+      buffer: nil,
+      size: nil,
+      formats: [],
+      state: :waiting
+    }
+
+    {conn, put_in(t.shots[i], shot)}
+  end
 
   defp shot(conn, %{state: :waiting} = s, :buffer_size, [w, h]), do: {conn, %{s | size: {w, h}}}
 
