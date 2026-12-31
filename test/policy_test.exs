@@ -586,6 +586,40 @@ defmodule Slussen.PolicyTest do
     assert map_size(Policy.view(key(n, {:cycle, 1})).switcher.slots) == 2
   end
 
+  test "hidden windows in the overview: one row at the bottom, all within reach" do
+    for n <- [1, 2, 7, 40], visible <- [0, 1, 5] do
+      size = fn i -> {0, 0, 100 + rem(i * 370, 900), 80 + rem(i * 230, 700)} end
+      hidden = for i <- 1..n, do: {i, size.(i)}
+      shown = for i <- 1..visible//1, do: {100 + i, size.(i)}
+      slots = Slussen.Overview.layout(shown, hidden, {0, 30, 1000, 770}, 48)
+      assert map_size(slots) == n + visible
+      row = for {i, _} <- hidden, do: slots[i]
+
+      for {_, {x, y, w, h}} <- slots,
+          do: assert(x >= 0 and y >= 30 and x + w <= 1000 and y + h <= 800 and w > 0 and h > 0)
+
+      for [{x, _, w, _}, {next, _, _, _}] <- Enum.chunk_every(row, 2, 1, :discard),
+          do: assert(x + w <= next)
+
+      top = row |> Enum.map(&elem(&1, 1)) |> Enum.min()
+      for {i, _} <- shown, {_, y, _, h} = slots[i], do: assert(y + h < top)
+    end
+
+    s = Enum.reduce(1..6, desk(), &add(&2, &1))
+    s = Enum.reduce(1..4, s, fn _, s -> key(s, :hide) end) |> key(:overview)
+    s = key(s, {:select, 1})
+    s = Enum.reduce(1..5, s, fn _, s -> key(s, {:select_side, -1}) end)
+
+    seen =
+      Enum.scan(1..3, s, fn _, s -> key(s, {:select_side, 1}) end)
+      |> Enum.map(& &1.overview.selected)
+
+    assert [s.overview.selected | seen] == [6, 5, 4, 3]
+    # With nothing else on the screen.
+    s = desk() |> add(1) |> key(:hide) |> key(:overview)
+    assert %{focus: 1, windows: %{1 => %{hidden: false}}} = key(s, :accept)
+  end
+
   test "choosing in the overview" do
     {:ok, s} =
       Policy.plan(three(), [
@@ -616,8 +650,17 @@ defmodule Slussen.PolicyTest do
     assert %{overview: nil, focus: 1} = go(o, {:desktop, :press, @left, {1, 799}})
     # A hidden window is in it, and comes back when chosen.
     h = s |> go({:interact, 2}) |> key(:hide) |> key(:overview)
-    assert map_size(Policy.view(h).overview.slots) == 3
-    refute go(h, {:desktop, :press, @left, at}).windows[2].hidden
+
+    %{1 => {_, y1, _, h1}, 2 => {x, y, _, high}, 3 => {_, y3, _, h3}} =
+      Policy.view(h).overview.slots
+
+    # Smaller, below the others.
+    assert y > max(y1 + h1, y3 + h3) and high < min(h1, h3)
+    refute go(h, {:desktop, :press, @left, {x + 5, y + 5}}).windows[2].hidden
+    c = h |> key({:select, 1})
+    assert c.overview.selected == 2
+    assert %{focus: 2, windows: %{2 => %{hidden: false}}} = key(c, :accept)
+    assert (c |> key({:select, -1})).overview.selected in [1, 3]
     # Closing, locking, opening and other shortcuts are no trouble.
     assert (c |> go({:closed, 3}) |> key(:accept)).overview == nil
     assert go(c, {:locked, true}).overview == nil

@@ -20,7 +20,7 @@ made to be rewritten while it runs.
 | Keys | |
 |---|---|
 | Super+Return | terminal |
-| Super+` | all windows at once, small: arrows and Return, or a click |
+| Super+` | all windows at once, small, with hidden ones in a row at the bottom: arrows and Return, or a click |
 | Super+Q | close |
 | Super+H, Super+Shift+H | hide, bring back |
 | Super+F, Super+Shift+F | maximize, fullscreen |

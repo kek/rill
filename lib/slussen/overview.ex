@@ -41,6 +41,34 @@ defmodule Slussen.Overview do
   end
 
   @doc """
+  The same, with the `hidden` windows as small pictures in a row of their own at
+  the bottom, in the order given, and the visible ones in the space above.
+  """
+  def layout(visible, [], area, gap), do: layout(visible, area, gap)
+
+  def layout(visible, hidden, {ax, ay, aw, ah}, gap) do
+    n = length(hidden)
+    # Closer together when there are many, so that they always fit in one row.
+    between = min(gap, aw / (4 * n))
+    wide = (aw - between * (n + 1)) / Enum.sum_by(hidden, &width/1)
+    scale = Enum.min([0.75, wide, 0.15 * ah / tallest(hidden)])
+    high = tallest(hidden) * scale
+    used = Enum.sum_by(hidden, &(width(&1) * scale)) + between * (n - 1)
+    # The gap below has room for the title of the chosen one.
+    top = ay + ah - gap - high
+
+    {places, _} =
+      Enum.reduce(hidden, {%{}, ax + (aw - used) / 2}, fn {id, {_, _, w, h}}, {places, x} ->
+        {w, h} = {w * scale, h * scale}
+        # In the middle of the row, so that the arrows go through them in order.
+        rect = {round(x), round(top + (high - h) / 2), max(trunc(w), 1), max(trunc(h), 1)}
+        {Map.put(places, id, rect), x + w + between}
+      end)
+
+    Map.merge(places, layout(visible, {ax, ay, aw, trunc(top) - ay}, gap))
+  end
+
+  @doc """
   One row, in the order given, for `[{id, rect}]`. When not all fit it is the part
   around number `chosen`. All pictures have the same scale, so a window that is
   twice as wide as another is so here too. Returns the rect of it all, and `%{id => {rect, {x, y, width}}}`:

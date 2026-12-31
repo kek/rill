@@ -794,10 +794,10 @@ defmodule Slussen.Policy do
     %{rect: grow(rect, m.row), slots: slots, selected: Enum.at(order, index)}
   end
 
-  # Each window on its own monitor, about where it is.
+  # Each window on its own monitor, about where it is, and the hidden ones in a row
+  # at the bottom, starting with the one that `:unhide` brings back.
   defp slots(s) do
-    s.windows
-    |> Enum.filter(fn {_, w} -> w.rect != nil end)
+    for(id <- s.mru, w = s.windows[id], w.rect, do: {id, w})
     |> Enum.group_by(
       fn {_, w} -> if w.mode == :fullscreen, do: w.output, else: output_at(s, center(w.rect)) end,
       fn {id, w} ->
@@ -806,8 +806,13 @@ defmodule Slussen.Policy do
     )
     |> Enum.reduce(%{}, fn {out, windows}, slots ->
       case s.outputs[out] do
-        nil -> slots
-        o -> Map.merge(slots, Slussen.Overview.layout(windows, o.usable, 2 * s.metrics.row))
+        nil ->
+          slots
+
+        o ->
+          {hidden, visible} = Enum.split_with(windows, fn {id, _} -> s.windows[id].hidden end)
+          gap = 2 * s.metrics.row
+          Map.merge(slots, Slussen.Overview.layout(visible, hidden, o.usable, gap))
       end
     end)
   end
