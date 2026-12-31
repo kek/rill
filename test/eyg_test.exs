@@ -36,7 +36,7 @@ defmodule Slussen.EygTest do
     assert {:error, _} = Eyg.next("", [])
     assert {:error, "parse" <> _} = Eyg.next("let", [])
     forever = "let loop = !fix((self, n) -> { self(!int_add(n, 1)) })\nloop(0)"
-    assert Eyg.next(forever, [], 100) == {:error, "it took too long"}
+    assert Eyg.next(forever, [], timeout: 100) == {:error, "it took too long"}
   end
 
   test "in a process of its own" do

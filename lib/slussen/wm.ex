@@ -64,6 +64,12 @@ defmodule Slussen.WM do
   def desktop, do: GenServer.call(__MODULE__, :desktop)
   @doc "Place and focus windows, all in one go. See `Slussen.Policy.plan/2`."
   def plan(steps), do: GenServer.call(__MODULE__, {:plan, steps})
+
+  @doc """
+  Save the last program that a model wrote and you agreed to, next to the config. Gives the
+  action to put on a key.
+  """
+  def save(name), do: Slussen.Ask.save(name, policy_state()[:agreed])
   def policy_state, do: GenServer.call(__MODULE__, :policy_state)
   def view, do: GenServer.call(__MODULE__, :view)
 
@@ -80,7 +86,7 @@ defmodule Slussen.WM do
   @impl true
   def init(opts) do
     Process.flag(:message_queue_data, :off_heap)
-    settings = opts[:config] || Slussen.Config.defaults()
+    settings = without_key(opts[:config] || Slussen.Config.defaults())
     config = Slussen.Config.in_mode(settings, first_mode(settings))
     Slussen.Appearance.again()
     {:ok, conn} = Conn.connect()
@@ -152,6 +158,7 @@ defmodule Slussen.WM do
   end
 
   def handle_info({:config, settings}, s) do
+    settings = without_key(settings)
     mode = if settings.mode == s[:settings][:mode], do: s.mode, else: settings.mode
     s = s |> Map.merge(%{settings: settings, mode: mode}) |> recolor()
     {:noreply, s |> metrics() |> poke() |> flush()}
@@ -167,13 +174,13 @@ defmodule Slussen.WM do
     {:noreply, %{s | p: s.config.policy.migrate(s.p)} |> poke() |> flush()}
   end
 
-  # From `Slussen.Eyg`.
-  def handle_info({:program, _, {:say, text}}, s) do
+  # From `Slussen.Eyg` and `Slussen.Ask`.
+  def handle_info({from, _, {:say, text}}, s) when from in [:program, :ask] do
     Slussen.Reload.notify(text)
     {:noreply, s}
   end
 
-  def handle_info({:program, _, _} = event, s),
+  def handle_info({from, _, _} = event, s) when from in [:program, :ask],
     do: {:noreply, s |> tell(event) |> poke() |> flush()}
 
   def handle_info(_, s), do: {:noreply, s}
@@ -208,6 +215,9 @@ defmodule Slussen.WM do
   rescue
     e -> {:reply, {:error, Exception.message(e)}, s}
   end
+
+  # `Slussen.Ask` reads it when it needs it. The state here can end up in the log.
+  defp without_key(settings), do: Map.delete(settings, :model)
 
   # Until the desktop's is known.
   defp first_mode(%{mode: :dark}), do: :dark
@@ -753,6 +763,22 @@ defmodule Slussen.WM do
     s
   end
 
+  defp effect({:ask, id}, s) do
+    wm = self()
+    prompt = Map.get(s.config, :prompt) || Slussen.Config.defaults().prompt
+
+    Slussen.Ask.run(id, fn -> prompt(prompt) end, fn ->
+      {s.config.policy, GenServer.call(wm, :policy_state)}
+    end)
+
+    s
+  end
+
+  defp effect({:say, text}, s) do
+    Slussen.Reload.notify(text)
+    s
+  end
+
   defp effect({:close, id}, s),
     do: if(w = s.windows[id], do: req(s, w.obj, :close), else: s)
 
@@ -771,6 +797,18 @@ defmodule Slussen.WM do
       env: clean_env(),
       cd: home()
     )
+  end
+
+  # `nil` if nothing was written.
+  defp prompt(command) do
+    case System.cmd("sh", ["-c", command], env: clean_env(), cd: home()) do
+      {_, status} when status in [126, 127] ->
+        {:error, "Cannot run `prompt` in the config: " <> command}
+
+      {out, _} ->
+        text = out |> String.trim() |> String.slice(0, 2000)
+        if text != "", do: {:ok, text}
+    end
   end
 
   # Programs should still start when it is missing.
@@ -1237,9 +1275,11 @@ defmodule Slussen.WM do
     back = if switching?(s), do: [:shade, :panel], else: [:shade]
     small = if small == [], do: [], else: back ++ small
 
+    plan = for v <- previews(s), part <- [:plan, :plan_title], do: {part, v.id}
+
     order =
       if s.view.desktop == :top,
-        do: windows ++ [:ghost, :outline] ++ small ++ [:desktop, :list],
+        do: windows ++ [:ghost, :outline] ++ plan ++ small ++ [:desktop, :list],
         else: [:desktop | windows] ++ [:ghost, :outline] ++ small ++ [:list]
 
     if order == s.order do
@@ -1264,6 +1304,8 @@ defmodule Slussen.WM do
           ui_hide(s, :outline)
       end
 
+    s = preview(s)
+
     s =
       case s.ghost do
         nil ->
@@ -1287,6 +1329,23 @@ defmodule Slussen.WM do
       end
 
     ui_list(s, now)
+  end
+
+  defp previews(s), do: Map.get(s.view, :preview, [])
+
+  # Where a plan would put windows.
+  defp preview(s) do
+    shown = for v <- previews(s), do: v.id
+    gone = for {:plan, id} <- Map.keys(s.ui), id not in shown, do: id
+    s = Enum.reduce(gone, s, &(&2 |> ui_destroy({:plan, &1}) |> ui_destroy({:plan_title, &1})))
+
+    Enum.reduce(previews(s), s, fn v, s ->
+      s
+      |> ensure_ui({:plan, v.id})
+      |> ensure_ui({:plan_title, v.id})
+      |> ui_solid({:plan, v.id}, v.rect, rgba(s.config.colors.outline), opacity(s, :outline))
+      |> ui_text({:plan_title, v.id}, v.title, 1.0)
+    end)
   end
 
   defp desktop_rect(s) do

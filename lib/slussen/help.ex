@@ -108,6 +108,7 @@ defmodule Slussen.Help do
   defp describe({:eyg, file}),
     do: {10, file |> Path.basename(".eyg") |> String.replace("_", " ") |> String.capitalize()}
 
+  defp describe(:ask), do: {13, "Say what to do with the windows"}
   defp describe(:hide), do: {11, "Hide"}
   defp describe(:unhide), do: {12, "Bring back"}
   defp describe(:undo), do: {13, "Undo a move, resize or hide"}

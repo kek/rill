@@ -18,6 +18,9 @@ defmodule Slussen.Config do
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
+      # For Super+I, see `Slussen.Ask`: what asks for a line of text, and the model.
+      prompt: "fuzzel --dmenu --prompt-only 'Windows: '",
+      model: nil,
       # Which colors to use: `:light`, `:dark`, or `:auto` to follow the desktop.
       mode: :auto,
       # What each one is for is in the README.
@@ -70,6 +73,7 @@ defmodule Slussen.Config do
         "super+r" => :resize_mode,
         "super+`" => :overview,
         "super+z" => :undo,
+        "super+i" => :ask,
         "super+left" => {:focus, :left},
         "super+right" => {:focus, :right},
         "super+up" => {:focus, :up},
@@ -139,6 +143,10 @@ defmodule Slussen.Config do
     for {k, o} <- config.opacity, do: valid(k, o, is_number(o) and o >= 0 and o <= 1)
     true = is_integer(config.border) and config.border >= 0
     true = config.cursor in 1..512
+    # Without the value, which has a key in it.
+    model = config.model
+    ok = model == nil or (is_map(model) and is_binary(model[:url]) and is_binary(model[:name]))
+    ok || raise "model needs a url and a name"
     {:module, _} = Code.ensure_loaded(config.policy)
     config
   end

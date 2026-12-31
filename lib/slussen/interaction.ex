@@ -17,6 +17,7 @@ defmodule Slussen.Interaction do
   | `{:pick_window, marked}` | the window that is clicked on; those in `marked` stand out |
   | `:sweep` | the rectangle that is swept out, or `nil` for one too small |
   | `{:rect, id}` | where a window is, or `nil` if it is gone |
+  | `:desktop` | see `Slussen.Policy.desktop/1` |
   | `{:plan, steps}` | `:ok` or `{:error, reason}`, see `Slussen.Policy.plan/2` |
   | `{:act, action, id}` | `:ok`; does what a key or the menu can do to a window |
   | `{:terminal, rect}` | `:ok`; opens a terminal, there if `rect` is not `nil` |

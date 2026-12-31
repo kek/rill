@@ -55,6 +55,12 @@ defmodule Slussen.Policy do
           # The program that waits for the user, see `Slussen.Interaction`: what it is,
           # its answers so far, what it asks for now, and where a sweep started.
           running: nil,
+          # What a model wants to do with the windows, see `Slussen.Ask`: `text` is what
+          # the user wrote, or `nil` while they do, and `steps` the plan when there is one.
+          proposal: nil,
+          # How many times it has been asked, and the last program that was agreed to.
+          asks: 0,
+          agreed: nil,
           # How many in EYG have been started, to tell them apart.
           programs: 0,
           switcher: nil,
@@ -87,7 +93,7 @@ defmodule Slussen.Policy do
   def handle(s, {:pointer, x, y}), do: {%{s | pointer: {x, y}}, []}
 
   def handle(s, {:locked, true}),
-    do: {%{s | locked: true, menu: nil, running: nil, switcher: nil, op: nil, overview: nil}, []}
+    do: {%{idle(s) | locked: true, proposal: nil}, []}
 
   def handle(s, {:locked, false}), do: {refocus(%{s | locked: false}), []}
 
@@ -286,6 +292,10 @@ defmodule Slussen.Policy do
     end
   end
 
+  # A plan that is shown: the left button agrees, like Return.
+  def handle(%{proposal: %{steps: [_ | _]}} = s, {:desktop, :press, button, at}),
+    do: decide(%{s | pointer: at}, button == @left)
+
   # The list of shortcuts goes away on any click.
   def handle(%{menu: %{help: true}} = s, {:desktop, :press, _, at}),
     do: {%{s | pointer: at, menu: nil}, []}
@@ -368,6 +378,15 @@ defmodule Slussen.Policy do
 
   def handle(s, {:key, {:shift, action}}), do: handle(s, {:key, action})
 
+  def handle(%{proposal: %{steps: [_ | _]}} = s, {:key, action}) do
+    case action do
+      :accept -> decide(s, true)
+      :cancel -> decide(s, false)
+      {select, _} when select in [:select, :select_side] -> {s, []}
+      other -> handle(%{s | proposal: nil}, {:key, other})
+    end
+  end
+
   # And on any key, which does what it always does.
   def handle(%{menu: %{help: true}} = s, {:key, action}) do
     if action in [:help, :cancel, :accept] or match?({:select, _}, action),
@@ -421,6 +440,28 @@ defmodule Slussen.Policy do
     end
   end
 
+  # From `Slussen.Ask`, about what was asked last.
+  def handle(%{proposal: %{id: id} = proposal} = s, {:ask, id, event}) do
+    case event do
+      {:thinking, text} ->
+        {%{s | proposal: %{proposal | text: text}}, []}
+
+      {:plan, steps, code} ->
+        # The windows may have changed while the model was thinking.
+        case plan(s, steps) do
+          {:ok, _} -> {%{idle(s) | proposal: %{proposal | steps: steps, code: code}}, []}
+          {:error, reason} -> {%{s | proposal: nil}, [{:say, "Not possible any more: " <> reason}]}
+        end
+
+      # Unless there is a plan to decide about.
+      :done when proposal.steps == nil ->
+        {%{s | proposal: nil}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
   # From an older or newer runtime.
   def handle(s, _unknown), do: {s, []}
 
@@ -455,6 +496,16 @@ defmodule Slussen.Policy do
 
   def action(s, program) when program in [:new, :swap],
     do: start(%{s | menu: nil, switcher: nil, op: nil, overview: nil}, {program, []})
+
+  def action(%{locked: true} = s, :ask), do: {s, []}
+  # Still being written.
+  def action(%{proposal: %{text: nil}} = s, :ask), do: {s, []}
+
+  def action(s, :ask) do
+    id = s.asks + 1
+    proposal = %{id: id, text: nil, steps: nil, code: nil}
+    {%{idle(s) | asks: id, proposal: proposal}, [{:ask, id}]}
+  end
 
   def action(%{locked: true} = s, {:eyg, _}), do: {s, []}
 
@@ -628,6 +679,21 @@ defmodule Slussen.Policy do
   defp choose(s, program) when program in [:new, :swap], do: start(s, {program, []})
   defp choose(s, action), do: start(s, {:on_window, [action]})
 
+  # Nothing that has begun and waits for the user.
+  defp idle(s), do: %{s | menu: nil, running: nil, switcher: nil, op: nil, overview: nil}
+
+  # Checked again, since a window may have closed while the plan was shown.
+  defp decide(%{proposal: proposal} = s, true) do
+    s = %{s | proposal: nil}
+
+    case plan(s, proposal.steps) do
+      {:ok, s} -> {%{s | agreed: Map.take(proposal, [:text, :code])}, []}
+      {:error, reason} -> {s, [{:say, "Not possible any more: " <> reason}]}
+    end
+  end
+
+  defp decide(s, false), do: {%{s | proposal: nil}, []}
+
   ## Running a `Slussen.Interaction`
 
   defp start(s, program) do
@@ -652,8 +718,9 @@ defmodule Slussen.Policy do
     end
   end
 
-  defp asked(s, request) when request == :sweep or elem(request, 0) == :pick_window,
-    do: {%{s | running: %{s.running | asks: request}}, []}
+  defp asked(s, request)
+       when request == :sweep or (is_tuple(request) and elem(request, 0) == :pick_window),
+       do: {%{s | running: %{s.running | asks: request}}, []}
 
   defp asked(s, request) do
     {answer, s, effects} = perform(s, request)
@@ -662,6 +729,8 @@ defmodule Slussen.Policy do
   end
 
   defp perform(s, {:rect, id}), do: {s.windows[id][:rect], s, []}
+
+  defp perform(s, :desktop), do: {desktop(s), s, []}
 
   defp perform(s, {:terminal, rect}),
     do: {:ok, %{s | pending_rect: rect}, [{:spawn, s.config.terminal}]}
@@ -986,13 +1055,14 @@ defmodule Slussen.Policy do
         for id <- s.mru, w = s.windows[id], w.rect != nil do
           w |> Map.take([:id, :app_id, :title, :rect, :hidden]) |> Map.put(:focused, id == s.focus)
         end,
-      outputs: for({id, o} <- Enum.sort(s.outputs), do: %{id: id, area: o.usable})
+      outputs: for({id, o} <- Enum.sort(s.outputs), do: %{id: id, area: o.usable}),
+      border: s.config.border
     }
   end
 
   @doc """
-  Apply a list of `{:place, id, {x, y, w, h}}` and `{:focus, id}` in one go, as
-  one step for undo. If anything in it is wrong nothing happens. There is no way
+  Apply a list of `{:place, id, {x, y, w, h}}`, `{:focus, id}`, `{:hide, id}` and
+  `{:show, id}` in one go, as one step for undo. If anything in it is wrong nothing happens. There is no way
   to close a window or start a program from here.
   """
   def plan(s, steps) when is_list(steps) do
@@ -1014,12 +1084,14 @@ defmodule Slussen.Policy do
     end
   end
 
-  defp wrong(s, {:focus, id} = step),
+  defp wrong(s, {kind, id} = step) when kind in [:focus, :hide, :show],
     do: if(is_map_key(s.windows, id), do: nil, else: "no such window: #{inspect(step)}")
 
   defp wrong(_, step), do: "not allowed in a plan: #{inspect(step)}"
 
   defp step({:focus, id}, s), do: activate(s, id)
+  defp step({:hide, id}, s), do: hide(s, id)
+  defp step({:show, id}, s), do: update(s, id, &%{&1 | hidden: false})
 
   defp step({:place, id, rect}, s) do
     update(s, id, fn w ->
@@ -1493,7 +1565,8 @@ defmodule Slussen.Policy do
       focus_seq: s.focus_seq,
       op: s.op && Map.take(s.op, [:kind, :id, :edges]),
       # Takes every click while a menu is open or a window is being picked.
-      desktop: if(s.menu || s.running || s.overview, do: :top, else: :bottom),
+      desktop: if(s.menu || s.running || s.overview || shown?(s), do: :top, else: :bottom),
+      preview: if(shown?(s), do: preview(s), else: []),
       overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
       switcher: if(s.switcher, do: row(s)),
       cursor: if(s.running, do: :crosshair, else: :default),
@@ -1509,12 +1582,47 @@ defmodule Slussen.Policy do
       keys:
         cond do
           s.locked -> :locked
-          s.menu || s.running || s.switcher || s.overview || match?(%{was: _}, s.op) -> :modal
+          s.menu || s.running || s.switcher || s.overview || shown?(s) -> :modal
+          match?(%{was: _}, s.op) -> :modal
           true -> :normal
         end,
       watch_mods: if(s.switcher, do: @alt, else: 0),
       output: output_at(s, s.pointer)
     }
+  end
+
+  defp shown?(s), do: match?(%{steps: [_ | _]}, s.proposal)
+
+  # Where the windows that would move, or come back, would be, with their titles.
+  defp preview(s) do
+    with {:ok, after_it} <- plan(s, s.proposal.steps) do
+      for id <- Enum.reverse(after_it.stack),
+          %{hidden: false, rect: {x, y, w, _} = rect} = win <- [after_it.windows[id]],
+          was = s.windows[id],
+          was.hidden or was.rect != rect do
+        text = label(win)
+        {lw, lh} = menu_size(s, [{text, nil}])
+        title = %{kind: :title, items: [text], hover: nil, rect: {x + 8, y + 8, min(lw, w), lh}}
+        %{id: id, rect: rect, title: title}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  # What a plan does that does not show as a place.
+  defp others(s) do
+    for {kind, id} <- s.proposal.steps, kind in [:hide, :focus], win = s.windows[id] do
+      if(kind == :hide, do: "Hide ", else: "Focus ") <> label(win)
+    end
+  end
+
+  # At the bottom of the monitor with the pointer.
+  defp note_list(s, lines) do
+    {w, h} = menu_size(s, Enum.map(lines, &{&1, nil}))
+    {ox, oy, ow, oh} = usable_at(s, s.pointer)
+    rect = {ox + max(div(ow - w, 2), 0), oy + max(oh - h - 24, 0), w, h}
+    %{kind: :title, items: lines, hover: nil, rect: rect}
   end
 
   defp list(%{menu: %{} = m}),
@@ -1533,6 +1641,12 @@ defmodule Slussen.Policy do
       _ -> nil
     end
   end
+
+  defp list(%{proposal: %{steps: [_ | _]}} = s),
+    do: note_list(s, others(s) ++ ["Return: do it    Escape: leave it"])
+
+  defp list(%{proposal: %{text: text}, locked: false} = s) when text != nil,
+    do: note_list(s, ["Thinking: " <> shorten(text, 48)])
 
   defp list(_), do: nil
 

@@ -943,6 +943,67 @@ defmodule Slussen.PolicyTest do
     assert key(go(s, {:locked, true}), {:eyg, "x"}).running == nil
   end
 
+  test "a plan from a model is shown first" do
+    s = three()
+    [r1, r2, r3] = for id <- 1..3, do: at(s, id)
+    assert {s, [{:ask, 1}]} = run(s, [{:key, :ask}])
+    # Once is enough while it is being written, and nothing is in the way.
+    assert {^s, []} = run(s, [{:key, :ask}])
+    assert %{keys: :normal, desktop: :bottom, list: nil, preview: []} = Policy.view(s)
+    s = go(s, {:ask, 1, {:thinking, "tidy up"}})
+    assert %{keys: :normal, list: %{items: ["Thinking: tidy up"]}} = Policy.view(s)
+
+    steps = [{:place, 1, {300, 300, 400, 200}}, {:hide, 2}, {:focus, 1}]
+    shown = s |> go({:ask, 1, {:plan, steps, "code"}}) |> go({:ask, 1, :done})
+    view = Policy.view(shown)
+    assert %{keys: :modal, desktop: :top} = view
+    assert [%{id: 1, rect: {300, 300, 400, 200}, title: %{items: ["w1"]}}] = view.preview
+    assert ["Hide w2", "Focus w1", "Return" <> _] = view.list.items
+    # Nothing has moved.
+    assert {at(shown, 1), at(shown, 2), at(shown, 3)} == {r1, r2, r3}
+    assert {shown.focus, shown.history} == {s.focus, s.history}
+
+    for yes <- [{:key, :accept}, {:desktop, :press, @left, {9, 9}}] do
+      done = go(shown, yes)
+      assert {at(done, 1), done.windows[2].hidden, done.focus} == {{300, 300, 400, 200}, true, 1}
+      assert {done.proposal, done.agreed} == {nil, %{text: "tidy up", code: "code"}}
+      # One step for undo.
+      undone = key(done, :undo)
+      assert {at(undone, 1), undone.windows[2].hidden} == {r1, false}
+    end
+
+    for no <- [{:key, :cancel}, {:desktop, :press, @right, {9, 9}}, {:locked, true}] do
+      gone = go(shown, no)
+      assert {at(gone, 1), gone.proposal, gone.agreed} == {r1, nil, nil}
+      assert Policy.view(gone).preview == []
+    end
+
+    # Another key does what it always does, and arrows nothing.
+    assert %{proposal: nil, windows: %{3 => %{mode: :maximized}}} = key(shown, :maximize)
+    assert key(shown, {:select, 1}) == shown
+
+    # A window closes meanwhile.
+    assert {gone, [{:say, "Not possible" <> _}]} = run(shown, [{:closed, 1}, {:key, :accept}])
+    assert {gone.proposal, at(gone, 3)} == {nil, r3}
+    late = [{:closed, 1}, {:ask, 1, {:plan, steps, "code"}}]
+    assert {%{proposal: nil}, [{:say, _}]} = run(s, late)
+
+    # Asked again: the first answer comes too late. Or there is none.
+    assert {again, [{:ask, 2}]} = run(s, [{:key, :ask}])
+    assert go(again, {:ask, 1, {:plan, steps, "code"}}) == again
+    assert go(again, {:ask, 2, :done}).proposal == nil
+    assert {_, []} = run(go(s, {:locked, true}), [{:key, :ask}])
+  end
+
+  test "a plan that shows a hidden window" do
+    s = three() |> key(:hide)
+    assert s.windows[3].hidden
+    {:ok, s} = Policy.plan(s, [{:show, 3}])
+    refute s.windows[3].hidden
+    assert s.focus != 3
+    assert {:error, _} = Policy.plan(s, [{:hide, 99}])
+  end
+
   test "a program can pick the window" do
     s = three() |> go({:title, 2, "a\tb\nc"})
     assert {_, [{:pick_with, "x", list}]} = run(s, [{:key, {:pick_with, "x"}}])
@@ -995,7 +1056,7 @@ defmodule Slussen.PolicyTest do
 
     actions =
       Map.values(config.keys) ++
-        [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide, :new, :swap, {:eyg, "x"}]
+        [:cancel, :accept, {:select, 1}, {:select, -1}, :unhide, :new, :swap, {:eyg, "x"}, :ask]
 
     pick = &Enum.random/1
     at = fn -> {:rand.uniform(1100) - 50, :rand.uniform(900) - 50} end

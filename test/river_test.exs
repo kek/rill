@@ -492,6 +492,75 @@ defmodule Slussen.RiverEygTest do
   end
 end
 
+defmodule Slussen.RiverAskTest do
+  use ExUnit.Case, async: true
+  use Slussen.RiverTest.Case
+  import Slussen.RiverTest.Case, only: [screen: 1]
+
+  test "a model writes a program, and it is saved" do
+    code = """
+    match perform Desktop({}) {
+      Error(reason) -> { reason }
+      Ok({windows}) -> {
+        let steps = !list_fold(windows, [], (w, steps) -> {
+          match !equal(w.title, "one") {
+            True(_) -> { [Place({window: w.window, rect: {x: 700, y: 100, width: 500, height: 400}}), ..steps] }
+            False(_) -> { steps }
+          }
+        })
+        match perform Plan(steps) { Ok(_) -> { "" } Error(reason) -> { reason } }
+      }
+    }
+    """
+
+    url = Slussen.Test.Model.start(["```eyg\n#{code}```"])
+
+    s =
+      screen(
+        config: """
+        %{model: %{url: "#{url}", name: "m", key: {:command, "printf k3; echo y"}}, prompt: "echo one to the right",
+          keys: %{"super+z" => :undo, "super+h" => :ask}}
+        """
+      )
+
+    %{id: one} = spawn_window(s, "one")
+    get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}])")
+    there = fn -> match?({700, 100, w, _} when w > 460, window(s, "one").rect) end
+    wait(fn -> match?({50, 60, w, _} when w in 370..400, window(s, "one").rect) end)
+
+    chord(s, [:super, :h])
+    assert [%{rect: {700, 100, 500, 400}}] = wait(fn -> get(s, "view().preview") |> some() end)
+    assert_receive {:asked, headers, %{"messages" => [_, %{"content" => "one to the right" <> _}]}}
+    assert headers =~ "Bearer k3y"
+    # The boxes are there, and the window has not moved.
+    ui = "Map.keys(:sys.get_state(Slussen.WM).ui) -- [:desktop, :ghost, :outline, :list, :shade]"
+    wait(fn -> Enum.sort(get(s, ui)) == [plan: one, plan_title: one] end)
+    assert {50, 60, _, _} = window(s, "one").rect
+    chord(s, [:return])
+    wait(there)
+    wait(fn -> get(s, ui) == [] end)
+
+    assert {:ok, {:eyg, file}} = get(s, ~s|save("right")|)
+    assert file == "#{s.dir}/right.eyg"
+    assert File.read!(file) == "// one to the right\n" <> code
+    assert {:error, "there is one" <> _} = get(s, ~s|save("right")|)
+    assert {:error, _} = get(s, ~s|save("../x")|)
+
+    # It runs without a model.
+    get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}])")
+    wait(fn -> not there.() end)
+    get(s, "action({:eyg, \"#{file}\"})")
+    wait(there)
+
+    # The key is not where it could end up in the log.
+    refute get(s, "inspect(:sys.get_state(Slussen.WM), limit: :infinity) =~ \"k3y\"")
+    refute File.read!("#{s.dir}/slussen.log") =~ "k3y"
+  end
+
+  defp some([]), do: nil
+  defp some(list), do: list
+end
+
 defmodule Slussen.RiverColorsTest do
   use ExUnit.Case, async: true
   use Slussen.RiverTest.Case

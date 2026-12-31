@@ -8,7 +8,7 @@ let at_a = or(perform Rect(a), nowhere)
 let at_b = or(perform Rect(b), nowhere)
 
 // Refused as a whole if one of them has been closed meanwhile.
-match perform Plan([{window: a, rect: at_b}, {window: b, rect: at_a}]) {
+match perform Plan([Place({window: a, rect: at_b}), Place({window: b, rect: at_a})]) {
   Ok(_) -> { "" }
   Error(reason) -> { reason }
 }

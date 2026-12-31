@@ -29,6 +29,7 @@ made to be rewritten while it runs.
 | Super+M, Super+R | move, resize with the arrows or by moving the pointer; Return or a click keeps it, Escape does not. When resizing, the arrows move the right and bottom edges, and Shift+arrows the left and top ones; for a window snapped to the right or the bottom it is the other way around there |
 | Super+? or Super+/ | show all shortcuts; any key or click closes it |
 | Super+Z | undo the last move, resize, snap, hide or plan |
+| Super+I | say what to do with the windows, see [below](#saying-what-to-do) |
 | Super+X | the menu, at the pointer (arrows and Return work) |
 | Super+Shift+Left/Right | to another monitor |
 | Super+Ctrl+Alt+Q | end the session |
@@ -166,6 +167,37 @@ itself dies, river keeps the windows and slussen puts them back as they were.
 `slussenctl` talks to a socket in `$XDG_RUNTIME_DIR` that only you can open. Anything
 running as you can use it to run code, as it could in other ways already.
 
+## Saying what to do
+
+Super+I asks what to do with the windows, such as "put the browser on the left and stack the
+terminals to its right". A language model writes a small program in
+[EYG](#programs-in-eyg) for it, and slussen shows where the windows would go. Nothing moves
+until you press Return or click; Escape, or the right button, leaves everything as it is.
+Super+Z takes it back afterwards.
+
+It needs a model with an API like that of OpenAI, local or not, in the config:
+
+    model: %{
+      url: "http://127.0.0.1:1234/v1",
+      name: "some-model",
+      # Only if it needs one: text, or a command that prints it, run each time.
+      key: {:command, "pass show some-model"},
+      # Programs whose windows it is not told about.
+      leave_out: ["org.keepassxc.KeePassXC"]
+    }
+
+**The model is sent the titles, programs and places of all your windows** except those in
+`leave_out`, also of hidden ones. It cannot do anything itself: its program runs on a copy of
+the desktop, and can only place, focus, hide and show windows.
+
+The question is asked by [fuzzel](https://codeberg.org/dnkl/fuzzel), or by any other command
+in `prompt` that prints a line.
+
+To keep a program that did the right thing, save it under a name, and put what that prints
+on a key. From then on it runs at once, without a model:
+
+    slussenctl 'save("columns")'
+
 ## How it is made
 
     river <-> Slussen.WM <-> Slussen.Policy
@@ -183,10 +215,9 @@ does it in some other way.
 A program that arranges windows gets `desktop()`, a snapshot, and answers with a
 plan, which is checked first and then applied in one go, as one step for undo:
 
-    plan([{:place, 3, {100, 100, 800, 600}}, {:focus, 3}])
+    plan([{:place, 3, {100, 100, 800, 600}}, {:focus, 3}, {:hide, 4}, {:show, 5}])
 
-A plan can place and focus, and nothing else: it cannot close a window or start a
-program. `Slussen.Policy.plan/2` is a pure function, so plans can also be tried, and
+There is nothing else to a plan: it cannot close a window or start a program. `Slussen.Policy.plan/2` is a pure function, so plans can also be tried, and
 their result compared, without a screen.
 
 What takes more than one step is a program that asks for one thing at a time, in
@@ -212,13 +243,13 @@ in `priv/eyg/swap.eyg` that way too:
     let b = or(perform PickWindow([a]), 0)
     let at_a = or(perform Rect(a), nowhere)
     let at_b = or(perform Rect(b), nowhere)
-    match perform Plan([{window: a, rect: at_b}, {window: b, rect: at_a}]) { ... }
+    match perform Plan([Place({window: a, rect: at_b}), Place({window: b, rect: at_a})]) { ... }
 
 Give it a key in the config:
 
     "super+s" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
 
-The file is read each time it starts. A program can use `PickWindow`, `Sweep`, `Rect` and `Plan`,
+The file is read each time it starts. A program can use `PickWindow`, `Sweep`, `Rect`, `Desktop` and `Plan`,
 which are described in `Slussen.Eyg`. One that asks for anything else is refused before
 it runs, so it can arrange windows and nothing more. What is wrong with it is shown as a
 notification.

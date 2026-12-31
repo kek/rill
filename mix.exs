@@ -34,6 +34,9 @@ defmodule Slussen.MixProject do
 
   # Tests start only the parts they need.
   def application do
-    [extra_applications: [:logger, :compiler, :xmerl], mod: {Slussen.Application, [env: Mix.env()]}]
+    [
+      extra_applications: [:logger, :compiler, :xmerl, :inets, :ssl],
+      mod: {Slussen.Application, [env: Mix.env()]}
+    ]
   end
 end
