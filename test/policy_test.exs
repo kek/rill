@@ -93,6 +93,29 @@ defmodule Slussen.PolicyTest do
     assert {s.focus, s.windows[3].hidden} == {3, false}
   end
 
+  test "going through the windows of the focused program only" do
+    s = desk() |> add(1) |> add(2, app_id: "y") |> add(3) |> add(4, app_id: "y") |> add(5)
+    a = key(s, {:cycle_app, 1})
+    assert Map.keys(Policy.view(a).switcher.slots) == [1, 3, 5]
+    a = go(a, {:mods, 0})
+    assert {a.focus, a.mru} == {3, [3, 5, 4, 2, 1]}
+    # A quick tap goes back again.
+    assert (a |> key({:cycle_app, 1}) |> go({:mods, 0})).focus == 5
+    assert (s |> key({:cycle_app, -1}) |> go({:mods, 0})).focus == 1
+    # Alt+Tab, once started, keeps to the windows it started with.
+    assert (s |> key({:cycle, 1}) |> key({:cycle_app, 1}) |> go({:mods, 0})).focus == 3
+    assert (s |> key({:cycle_app, 1}) |> key({:cycle, 1}) |> go({:mods, 0})).focus == 1
+  end
+
+  test "a window alone in its program, of no known program, or none focused" do
+    s = three() |> add(4, app_id: "y")
+    assert (s |> key({:cycle_app, 1}) |> go({:mods, 0})).focus == 4
+    s = desk() |> add(1, app_id: nil) |> add(2, app_id: nil)
+    assert (s |> key({:cycle_app, 1}) |> go({:mods, 0})).focus == 2
+    s = three() |> key(:hide) |> key(:hide) |> key(:hide)
+    assert {s.focus, key(s, {:cycle_app, 1}).switcher} == {nil, nil}
+  end
+
   test "with every window hidden, alt-tab brings back the last one used" do
     s = desk() |> add(1) |> add(2) |> key(:hide) |> key(:hide)
     assert s.focus == nil

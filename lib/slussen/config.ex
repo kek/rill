@@ -60,7 +60,9 @@ defmodule Slussen.Config do
         "alt+tab" => {:cycle, 1},
         "alt+shift+tab" => {:cycle, -1},
         "alt+backtab" => {:cycle, -1},
-        "alt+shift+backtab" => {:cycle, -1}
+        "alt+shift+backtab" => {:cycle, -1},
+        "alt+`" => {:cycle_app, 1},
+        "alt+shift+`" => {:cycle_app, -1}
       },
       # What the list of shortcuts calls a key, when it should not guess.
       help: %{},

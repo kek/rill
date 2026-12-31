@@ -134,6 +134,23 @@ defmodule Slussen.RiverKeysTest do
     key(s, :alt, false)
     assert focus.() == one
 
+    # Only the windows of this program, forwards and backwards.
+    ids =
+      "Enum.map(policy_state().switcher.order, &policy_state().windows[&1].app_id) |> Enum.uniq()"
+
+    key(s, :alt, true)
+    for d <- [true, false], do: key(s, :grave, d)
+    wait(fn -> get(s, "policy_state().switcher != nil") end)
+    assert [_] = get(s, ids)
+    before = get(s, "policy_state().switcher.index")
+    key(s, :shift, true)
+    for d <- [true, false], do: key(s, :grave, d)
+    wait(fn -> get(s, "policy_state().switcher.index") != before or before == 0 end)
+    for n <- [:shift, :esc], d <- [n == :esc, false], do: key(s, n, d)
+    wait(fn -> get(s, "policy_state().switcher") == nil end)
+    key(s, :alt, false)
+    assert focus.() == one
+
     chord(s, [:super, :f])
     wait(fn -> window(s, "one").mode == :maximized end)
     assert window(s, "one").rect == {0, 0, 1280, 720}

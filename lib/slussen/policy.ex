@@ -386,18 +386,8 @@ defmodule Slussen.Policy do
 
   ## Actions, for keys, the menu and `slussenctl`
 
-  def action(s, {:cycle, step}) do
-    s = %{s | menu: nil, pick: nil}
-
-    case s.switcher || %{order: s.mru, index: if(s.focus, do: 0, else: -1)} do
-      %{order: []} ->
-        {s, []}
-
-      %{order: order, index: index} = sw ->
-        index = if index == -1 and step < 0, do: 0, else: index
-        {%{s | switcher: %{sw | index: Integer.mod(index + step, length(order))}}, []}
-    end
-  end
+  def action(s, {:cycle, step}), do: cycle(s, step, s.mru)
+  def action(s, {:cycle_app, step}), do: cycle(s, step, same_app(s))
 
   def action(s, :cancel), do: {%{s | menu: nil, pick: nil, switcher: nil}, []}
 
@@ -695,6 +685,31 @@ defmodule Slussen.Policy do
     case Enum.find(s.mru, &(not s.windows[&1].hidden)) do
       nil -> %{s | focus: nil, focus_seq: s.focus_seq + 1}
       id -> activate(s, id)
+    end
+  end
+
+  # Starts switching among these windows. Once started, every key that switches
+  # goes through the same ones, until Alt is released.
+  defp cycle(s, step, ids) do
+    s = %{s | menu: nil, pick: nil}
+
+    case s.switcher || %{order: ids, index: if(s.focus, do: 0, else: -1)} do
+      %{order: []} ->
+        {s, []}
+
+      %{order: order, index: index} = sw ->
+        index = if index == -1 and step < 0, do: 0, else: index
+        {%{s | switcher: %{sw | index: Integer.mod(index + step, length(order))}}, []}
+    end
+  end
+
+  # The focused window and the others of its program, most recently used first.
+  defp same_app(s) do
+    case s.windows[s.focus] do
+      nil -> []
+      # It does not say which program it is, so nothing is known to belong with it.
+      %{app_id: ""} -> [s.focus]
+      %{app_id: app_id} -> Enum.filter(s.mru, &(s.windows[&1].app_id == app_id))
     end
   end
 

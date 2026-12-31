@@ -15,6 +15,7 @@ made to be rewritten while it runs.
   until Alt is released, so a quick tap always goes back to the previous window.
   Hold Alt to see them in a row, as pictures with titles; the left and right arrows
   work there too. Escape cancels.
+- **Alt+`** does the same with only the windows of the focused program.
 
 | Keys | |
 |---|---|

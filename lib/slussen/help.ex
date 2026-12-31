@@ -90,6 +90,8 @@ defmodule Slussen.Help do
   defp describe({:find, text, _}), do: {2, "Go to #{text}, or start it"}
   defp describe({:cycle, step}) when step > 0, do: {3, "Next recent window"}
   defp describe({:cycle, _}), do: {4, "Previous recent window"}
+  defp describe({:cycle_app, step}) when step > 0, do: {3, "Next window of the same program"}
+  defp describe({:cycle_app, _}), do: {4, "Previous window of the same program"}
   defp describe({:focus, _}), do: {5, "Focus the window that way"}
   defp describe(:overview), do: {4, "All windows at once"}
   defp describe({:pick_with, _}), do: {4, "Pick a window"}
