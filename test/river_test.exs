@@ -344,15 +344,15 @@ defmodule Slussen.RiverHideTest do
     assert shown.(two)
     assert window(s, "two").rect == {x, y, w, h}
 
-    # Until its picture is there it stays in front, though the other one was raised.
+    # Until its picture is there all of it stays in front, though the other one was raised.
     seen =
       get(s, """
       action(:hide)
       for _ <- 1..200, w = :sys.get_state(Slussen.WM), w.thumbs[:pending][#{two}],
-        do: List.last(for {:window, id} <- w.order, do: id)
+        do: {List.last(for {:window, id} <- w.order, do: id), w.windows[#{two}].sent.clip}
       """)
 
-    assert Enum.uniq(seen) == [two]
+    assert Enum.uniq(seen) == [{two, {0, 0, 0, 0}}]
     wait(fn -> at.(two) end)
     chord(s, [:super, :shift, :h])
     wait(done)

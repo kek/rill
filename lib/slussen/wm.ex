@@ -1032,7 +1032,8 @@ defmodule Slussen.WM do
           do: {min(bw, sw), min(bh, sh)},
           else: {sw, sh}
 
-      f = 0.4 + 0.6 * reveal
+      # All of it while it waits for its picture, though it is already hidden.
+      f = if is_map_key(pending(s), v.id), do: 1.0, else: 0.4 + 0.6 * reveal
       {fw, fh} = {max(cw * f, 1), max(ch * f, 1)}
       clip = {round((cw - fw) / 2), round((ch - fh) / 2), round(fw), round(fh)}
       clip = if clip == {0, 0, sw, sh}, do: {0, 0, 0, 0}, else: clip
