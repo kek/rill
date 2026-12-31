@@ -351,6 +351,17 @@ defmodule Slussen.RiverReloadTest do
     assert get(s, "System.pid()") == os_pid
     assert window(s, "two").hidden
 
+    # New defaults are used too, and the old ones after going back.
+    config = "#{src}/lib/slussen/config.ex"
+    defaults = File.read!(config)
+    File.write!(config, String.replace(defaults, "border: 4,", "border: 7,"))
+    assert {:ok, [Slussen.Config]} = get(s, "reload()")
+    wait(fn -> get(s, "hd(view().windows).border") == 7 end)
+    assert get(s, "rollback()") == :ok
+    wait(fn -> get(s, "hd(view().windows).border") == 4 end)
+    File.write!(config, defaults)
+    assert {:ok, _} = get(s, "reload()")
+
     # Code that does not compile changes nothing.
     File.write!(policy, original <> "\nend")
     assert {:error, _} = get(s, "reload()")

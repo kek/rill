@@ -72,22 +72,24 @@ defmodule Slussen.Reload do
     Process.send_after(self(), :watch, 1000)
     now = stamp()
 
-    if now != s.config do
-      case Slussen.Config.load() do
-        {:ok, config} ->
-          send(Slussen.WM, {:config, config})
-          Logger.info("config loaded")
-
-        {:error, message} ->
-          Logger.error("config not used: #{message}")
-          notify("Config not used: " <> message)
-      end
-    end
+    if now != s.config, do: load_config()
 
     {:noreply, %{s | config: now}}
   end
 
   def handle_info(_, s), do: {:noreply, s}
+
+  defp load_config do
+    case Slussen.Config.load() do
+      {:ok, config} ->
+        send(Slussen.WM, {:config, config})
+        Logger.info("config loaded")
+
+      {:error, message} ->
+        Logger.error("config not used: #{message}")
+        notify("Config not used: " <> message)
+    end
+  end
 
   defp back(%{previous: nil} = s), do: {{:error, "nothing to go back to"}, s}
 
@@ -104,6 +106,8 @@ defmodule Slussen.Reload do
     case :code.atomic_load(for {mod, bin} <- changed, do: {mod, ~c"#{mod}.beam", bin}) do
       :ok ->
         if pid = Process.whereis(Slussen.WM), do: send(pid, :code_changed)
+        # The defaults are in there, such as which keys do what.
+        if List.keymember?(changed, Slussen.Config, 0), do: load_config()
         :ok
 
       error ->
