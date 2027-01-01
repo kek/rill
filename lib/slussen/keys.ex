@@ -29,7 +29,7 @@ defmodule Slussen.Keys do
     "brightness_up" => 0x1008FF02,
     "brightness_down" => 0x1008FF03,
     "favorites" => 0x1008FF30,
-    "selective_screenshot" => 0x1008FF7A
+    "selective_screenshot" => 0x1008127A
   }
 
   def parse(text) do
