@@ -29,7 +29,7 @@ made to be rewritten while it runs.
 | Super+M, Super+R | move, resize with the arrows or by moving the pointer; Return or a click keeps it, Escape does not. When resizing, the arrows move the right and bottom edges, and Shift+arrows the left and top ones; for a window snapped to the right or the bottom it is the other way around there |
 | Super+? or Super+/ | show all shortcuts; any key or click closes it |
 | Super+Z | undo the last move, resize, snap, hide or plan |
-| Super+I | say what to do with the windows, see [below](#saying-what-to-do) |
+| Super+A | say what to do with the windows, see [below](#saying-what-to-do) |
 | Super+X | the menu, at the pointer (arrows and Return work) |
 | Super+Shift+Left/Right | to another monitor |
 | Super+Ctrl+Alt+Q | end the session |
@@ -169,7 +169,7 @@ running as you can use it to run code, as it could in other ways already.
 
 ## Saying what to do
 
-Super+I opens a box in the upper left corner, where you write what to do with the windows, such as "put
+This is called *Ask*. Super+A opens a box in the upper left corner, where you write what to do with the windows, such as "put
 the browser on the left and stack the terminals to its right". A language model writes a small
 program in [EYG](#programs-in-eyg) for it, and slussen shows where the windows would go.
 
@@ -177,8 +177,12 @@ program in [EYG](#programs-in-eyg) for it, and slussen shows where the windows w
 - Or write what to change, such as "a bit wider", and go on until it is right.
 - Tab shows the program that the model wrote, and goes back.
 - Escape closes the box, and nothing has moved.
+- Ctrl+N starts over.
 
-The other windows can be used meanwhile. A click on the box, or Super+I, goes back to it.
+The other windows can be used meanwhile. A click on the box, or Super+A, goes back to it.
+
+When the box is opened again, all that was said is still there, so "the same again" works. It
+is forgotten after ten minutes, or when slussen restarts, and is never written to disk.
 
 It needs a model with an API like that of OpenAI, local or not, in the config:
 
@@ -253,7 +257,7 @@ Give it a key in the config:
 
 The file is read each time it starts. The effects are described in `Slussen.Eyg`. `PickWindow`,
 `Sweep`, `Rect`, `Desktop` and `Plan` arrange windows. `Box`, `Line`, `Page`, `Preview`, `Model`,
-`Rehearse` and `Keep` are for a program with a box of its own, as that of Super+I, which is in
+`Rehearse`, `Keep` and `Close` are for a program with a box of its own, as that of Super+A, which is in
 `priv/eyg/ask.eyg`. With `Model` a program can send what it knows, such as titles, to the
 model in the config.
 

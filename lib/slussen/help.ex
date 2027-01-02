@@ -46,9 +46,18 @@ defmodule Slussen.Help do
         {Enum.map_join(mods, &(pretty(&1) <> "+")) <> button <> "-drag", elem(describe(action), 1)}
       end
 
-    keys ++
+    mouse =
       mouse ++
-      [{"Drag a border", "Resize; right button moves"}, {"Right-click desktop", "Window menu"}]
+        [{"Drag a border", "Resize; right button moves"}, {"Right-click desktop", "Window menu"}]
+
+    # What a key does too goes on the row of the key.
+    {same, mouse} = Enum.split_with(mouse, fn {_, text} -> List.keymember?(keys, text, 1) end)
+
+    keys =
+      for {key, text} <- keys,
+          do: {Enum.join([key | for({how, ^text} <- same, do: how)], ", "), text}
+
+    keys ++ mouse
   end
 
   defp join(keys) do
@@ -108,7 +117,7 @@ defmodule Slussen.Help do
   defp describe({:eyg, file}),
     do: {10, file |> Path.basename(".eyg") |> String.replace("_", " ") |> String.capitalize()}
 
-  defp describe(:ask), do: {13, "Say what to do with the windows"}
+  defp describe(:ask), do: {1, "Ask: say what to do with the windows"}
   defp describe(:hide), do: {11, "Hide"}
   defp describe(:unhide), do: {12, "Bring back"}
   defp describe(:undo), do: {13, "Undo a move, resize or hide"}

@@ -39,17 +39,17 @@ defmodule Slussen.EygTest do
     assert Eyg.next(forever, [], timeout: 100) == {:error, "it took too long"}
   end
 
-  test "the box of Super+I: a second try, a change, and then yes" do
+  test "the box of Super+A: a second try, a change, and then yes" do
     code = File.read!("priv/eyg/ask.eyg")
     m = &%{said: &1, code: "c" <> &1, answer: "a" <> &1}
     steps = [{:place, 1, @a}, {:hide, 2}]
     worked = %{steps: steps, text: ""}
     user = &{"User", &1}
-    yes = %{empty: "do it", tab: "source"}
+    yes = %{empty: "do it", tab: "source", new: "start over"}
 
     talk = [
       {{:box, []}, :ok},
-      {{:line, %{empty: "", tab: ""}}, "left"},
+      {{:line, %{empty: "", tab: "", new: ""}}, "left"},
       {{:box, ["> left", "Thinking…"]}, :ok},
       {{:model, [user.("left")]}, m.("1")},
       {{:rehearse, "c1"}, {:error, "bad"}},
@@ -76,20 +76,48 @@ defmodule Slussen.EygTest do
       {{:page, "c2"}, :ok},
       {{:line, %{yes | tab: "back"}}, ""},
       {{:plan, steps}, :ok},
-      {{:keep, %{text: "left", code: "c2"}}, :ok}
+      {{:keep, %{text: "left", code: "c2"}}, :ok},
+      {{:preview, []}, []},
+      {{:close, nil}, :ok},
+      # Opened again, all of it is there, and the model knows what has happened.
+      {{:box, ["> left", "2", "Hide x", "> why", "Because.", "> more", "Busy", "Done."]}, :ok},
+      {{:line, %{yes | empty: "", tab: ""}}, "again"},
+      {:any, :ok},
+      {:again, {:error, "Stopped."}},
+      {:any, :ok},
+      # Starting over.
+      {{:line, %{yes | empty: "", tab: ""}}, :new},
+      {{:preview, []}, []},
+      {{:box, []}, :ok},
+      {{:line, %{empty: "", tab: "", new: ""}}, "new"},
+      {:any, :ok}
     ]
 
     answers =
       for {request, answer} <- talk, reduce: [] do
         answers ->
           assert {:ask, got} = Eyg.next(code, answers)
-          if request != :any, do: assert(got == request)
+
+          case request do
+            :any ->
+              :ok
+
+            :again ->
+              assert {"User", "(The last plan was carried out.) again"} = List.last(elem(got, 1))
+
+            _ ->
+              assert got == request
+          end
+
           answers ++ [answer]
       end
 
-    assert Eyg.next(code, answers) == {:done, ""}
+    assert Eyg.next(code, answers) == {:ask, {:model, [user.("new")]}}
     # A window was closed meanwhile.
-    assert {:ask, {:preview, []}} = Eyg.next(code, Enum.drop(answers, -2) ++ [{:error, "gone"}])
+    until = Enum.find_index(talk, &match?({{:plan, _}, _}, &1))
+    gone = Enum.take(answers, until) ++ [{:error, "gone"}, []]
+    assert {:ask, {:box, lines}} = Eyg.next(code, gone)
+    assert List.last(lines) == "Not possible any more: gone"
   end
 
   test "in a process of its own" do

@@ -867,6 +867,16 @@ defmodule Slussen.WM do
     if s[:programs][id], do: put_in(s.programs[id].work, pid), else: s
   end
 
+  defp effect({:stop, id}, s) do
+    if pid = s[:programs][id][:work], do: send(pid, :stop)
+    s
+  end
+
+  defp effect({:later, ms, event}, s) do
+    Process.send_after(self(), event, ms)
+    s
+  end
+
   defp effect({:say, text}, s) do
     Slussen.Reload.notify(text)
     s

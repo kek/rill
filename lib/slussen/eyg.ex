@@ -13,13 +13,17 @@ defmodule Slussen.Eyg do
 
   These are for a program with a box of its own in the upper left corner of the screen, such as
   `priv/eyg/ask.eyg`. The box opens with the first of them, and closes when the program ends.
-  Escape there ends the program. Other windows can be used meanwhile.
+  Other windows can be used meanwhile.
+
+  Escape only hides the box, and stops the model. The program goes on waiting. The key that
+  started it opens the box again. After ten minutes without that, it is ended.
 
   | Effect | Argument | Answer |
   |---|---|---|
   | `Box` | lines of text, which replace those in the box | `{}` at once |
   | `Page` | a long text, such as a program | `{}` at once. It can be scrolled, and is there until the next `Box` |
-  | `Line` | `{empty, tab}`: what Return does on an empty line, and what Tab does, or `""` | `Text(text)` that the user wrote, or `Tab({})` |
+  | `Line` | `{empty, tab, new}`: what Return on an empty line, Tab and Ctrl+N do, or `""` | `Text(text)` that the user wrote, `Tab({})` or `New({})` |
+  | `Close` | `{}` | `{}` at once. The box is hidden, as by Escape |
   | `Preview` | steps, as for `Plan`; none to take it away | what does not show as a place, as lines. Nothing moves |
   | `Model` | `[User(text), Model(text), …]` | `{said, code, answer}` from the model in the config, which is also told about the desktop |
   | `Rehearse` | a program | `{steps, text}`: what it would do, and how it ended |
@@ -135,7 +139,11 @@ defmodule Slussen.Eyg do
       "Box" => effect(list(string()), record([])),
       "Page" => effect(string(), record([])),
       "Line" =>
-        effect(record(empty: string(), tab: string()), union(Text: string(), Tab: record([]))),
+        effect(
+          record(empty: string(), tab: string(), new: string()),
+          union(Text: string(), Tab: record([]), New: record([]))
+        ),
+      "Close" => effect(record([]), record([])),
       "Preview" => effect(list(step), list(string())),
       "Model" =>
         effect(
@@ -156,8 +164,10 @@ defmodule Slussen.Eyg do
   defp request("Box", lines), do: {:box, lines}
   defp request("Page", text), do: {:page, text}
 
-  defp request("Line", %{"empty" => empty, "tab" => tab}),
-    do: {:line, %{empty: empty, tab: tab}}
+  defp request("Line", %{"empty" => empty, "tab" => tab, "new" => new}),
+    do: {:line, %{empty: empty, tab: tab, new: new}}
+
+  defp request("Close", _), do: {:close, nil}
 
   defp request("Preview", steps), do: {:preview, Enum.map(steps, &step/1)}
 
@@ -175,10 +185,11 @@ defmodule Slussen.Eyg do
   defp step(%{"tag" => "Show", "value" => id}), do: {:show, id}
 
   defp answer(_, {:error, reason}), do: {:error, String.slice(reason, 0, 500)}
-  defp answer(effect, :ok) when effect in ["Plan", "Box", "Page", "Keep"], do: {:ok, %{}}
+  defp answer(effect, :ok) when effect in ["Plan", "Box", "Page", "Keep", "Close"], do: {:ok, %{}}
   defp answer(effect, value) when effect in ["Preview", "Model"], do: {:ok, value}
 
   defp answer("Line", :tab), do: {:ok, tag("Tab", %{})}
+  defp answer("Line", :new), do: {:ok, tag("New", %{})}
   defp answer("Line", text), do: {:ok, tag("Text", text)}
 
   defp answer("Rehearse", %{steps: steps, text: text}),

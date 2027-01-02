@@ -1,7 +1,10 @@
 defmodule Slussen.Box do
   @moduledoc """
-  The box in the upper left corner, away from notifications, that a program in EYG can have, see `Slussen.Eyg`: what it says,
-  and a line to write on. Pure; `Slussen.Policy` has it in its state.
+  The box in the upper left corner, away from notifications, that a program in EYG can have,
+  see `Slussen.Eyg`: what it says, and a line to write on. Pure; `Slussen.Policy` has it in
+  its state.
+
+  Escape only hides it. The program goes on waiting, and is there when the box opens again.
   """
 
   @width 420
@@ -15,12 +18,18 @@ defmodule Slussen.Box do
     %{
       program: program,
       answers: [],
+      open: true,
+      # How many times it has been hidden.
+      hidden: 0,
       # What the program waits for: `:line`, `:work`, or `nil` when it runs.
       wait: nil,
+      # The last work.
+      work: nil,
       lines: [],
-      # What Return does on an empty line, and what Tab does.
+      # What Return does on an empty line, and what Tab and Ctrl+N do.
       hint: "",
       tab: "",
+      new: "",
       # A long text instead of the lines, and the first row of it that is seen.
       page: nil,
       top: 0,
@@ -38,8 +47,8 @@ defmodule Slussen.Box do
   end
 
   @doc """
-  Something from the keyboard. `{:line, answer, box}` when that is an answer: the text, or
-  `:tab`. Needs to know the size, as `view/4` does, to scroll.
+  Something from the keyboard. `{:line, answer, box}` when that is an answer: the text,
+  `:tab` or `:new`. Needs to know the size, as `view/4` does, to scroll.
   """
   def input(%{page: page} = box, key, area, m)
       when page != nil and key in [:up, :down, :page_up, :page_down] do
@@ -88,6 +97,10 @@ defmodule Slussen.Box do
   end
 
   def input(%{wait: :line, tab: tab} = box, :tab) when tab != "", do: {:line, :tab, box}
+
+  def input(%{wait: :line, new: new} = box, :new) when new != "",
+    do: {:line, :new, %{box | before: "", after: "", back: 0}}
+
   def input(box, _), do: box
 
   defp recall(%{back: back} = box, back), do: box
@@ -161,7 +174,7 @@ defmodule Slussen.Box do
     end
   end
 
-  defp foot(_, false), do: "Click here or Super+I to write"
+  defp foot(_, false), do: "Click here or Super+A to write"
 
   defp foot(box, true) do
     does =
@@ -173,7 +186,8 @@ defmodule Slussen.Box do
       end
 
     tab = if box.wait == :line and box.tab != "", do: "Tab: " <> box.tab
-    Enum.join(Enum.reject([does, tab, "Escape: leave it"], &is_nil/1), "  ")
+    new = if box.wait == :line and box.new != "", do: "Ctrl+N: " <> box.new
+    Enum.join(Enum.reject([does, tab, "Escape: close", new], &is_nil/1), "  ")
   end
 
   @doc "`text` as lines of at most `n` characters, broken between words if possible."

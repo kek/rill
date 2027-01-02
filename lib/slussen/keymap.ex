@@ -54,7 +54,14 @@ defmodule Slussen.Keymap do
     0xFF54 => :down,
     0xFF99 => :down
   }
-  @ctrl_keys %{?w => :kill_word, ?u => :kill_line, ?a => :home, ?e => :end, ?h => :backspace}
+  @ctrl_keys %{
+    ?w => :kill_word,
+    ?u => :kill_line,
+    ?a => :home,
+    ?e => :end,
+    ?h => :backspace,
+    ?n => :new
+  }
 
   def parse(text) do
     codes =

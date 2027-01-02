@@ -436,13 +436,15 @@ defmodule Slussen.Policy do
       :done -> {close_box(s), []}
       {:ask, ^n, request} -> box_asked(s, request)
       {:answer, ^n, answer} when box.wait == :work -> {box_answer(s, answer), []}
+      # It has been hidden since, and not opened again.
+      {:forget, hidden} when hidden == box.hidden and not box.open -> {%{s | box: nil}, []}
       _ -> {s, []}
     end
   end
 
-  def handle(%{box: nil} = s, {:box, _}), do: {s, []}
+  def handle(%{box: box} = s, {:box, _}) when box == nil or not box.open, do: {s, []}
   def handle(s, {:box, :focus}), do: {focus_box(s), []}
-  def handle(s, {:box, :escape}), do: {close_box(s), []}
+  def handle(s, {:box, :escape}), do: hide_box(s)
 
   def handle(s, {:box, input}) do
     case Box.input(s.box, input, usable_at(s, s.box.spot), s.metrics) do
@@ -489,7 +491,7 @@ defmodule Slussen.Policy do
   def action(%{locked: true} = s, :ask), do: {s, []}
 
   def action(%{box: %{program: {:eyg, {:own, "ask.eyg"}, _}}} = s, :ask),
-    do: {focus_box(idle(s)), []}
+    do: {show_box(idle(s)), []}
 
   def action(s, :ask) do
     s = %{idle(s) | programs: s.programs + 1}
@@ -497,6 +499,9 @@ defmodule Slussen.Policy do
   end
 
   def action(%{locked: true} = s, {:eyg, _}), do: {s, []}
+
+  def action(%{box: %{program: {:eyg, file, _}}} = s, {:eyg, file}),
+    do: {show_box(idle(s)), []}
 
   def action(s, {:eyg, file}) do
     s = %{s | menu: nil, switcher: nil, op: nil, overview: nil, programs: s.programs + 1}
@@ -673,9 +678,28 @@ defmodule Slussen.Policy do
 
   ## The box of a program in EYG
 
-  defp open_box(s, program) do
-    spot = if win = s.windows[s.focus], do: center(win.rect || {0, 0, 0, 0}), else: s.pointer
-    focus_box(%{s | box: Box.new(program, spot)})
+  # How long a hidden box is kept.
+  @forget 600_000
+
+  defp open_box(s, program), do: focus_box(%{s | box: Box.new(program, spot(s))})
+
+  # On the monitor that is used now, unless it is already on one.
+  defp show_box(%{box: %{open: true}} = s), do: focus_box(s)
+  defp show_box(s), do: focus_box(%{s | box: %{s.box | open: true, spot: spot(s)}})
+
+  defp spot(s),
+    do: if(win = s.windows[s.focus], do: center(win.rect || {0, 0, 0, 0}), else: s.pointer)
+
+  defp hide_box(%{box: %{program: {:eyg, _, id}} = box} = s) do
+    hidden = box.hidden + 1
+    gone = %{s | box: %{box | open: false, hidden: hidden}}
+    gone = if box_focused?(s), do: refocus(gone), else: gone
+    later = {:later, @forget, {:program, id, {:forget, hidden}}}
+
+    # The server of the model may do one thing at a time.
+    if match?({:model, _}, box.work) and box.wait == :work,
+      do: {box_answer(gone, {:error, "Stopped."}), [{:stop, id}, later]},
+      else: {gone, [later]}
   end
 
   defp focus_box(s) do
@@ -684,7 +708,8 @@ defmodule Slussen.Policy do
   end
 
   # Anything else that gets focus takes it from the box.
-  defp box_focused?(s), do: s.box != nil and not s.locked and s.box.seq == s.focus_seq
+  defp box_focused?(s),
+    do: s.box != nil and s.box.open and not s.locked and s.box.seq == s.focus_seq
 
   defp close_box(s) do
     gone = %{s | box: nil}
@@ -700,8 +725,16 @@ defmodule Slussen.Policy do
   defp box_asked(s, {:page, text}),
     do: {box_answer(%{s | box: %{s.box | page: text, top: 0}}, :ok), []}
 
-  defp box_asked(s, {:line, %{empty: empty, tab: tab}}),
-    do: {%{s | box: %{s.box | wait: :line, hint: empty, tab: tab}}, []}
+  defp box_asked(s, {:line, %{empty: empty, tab: tab, new: new}}),
+    do: {%{s | box: %{s.box | wait: :line, hint: empty, tab: tab, new: new}}, []}
+
+  defp box_asked(s, {:close, _}) do
+    {s, effects} = if s.box.open, do: hide_box(s), else: {s, []}
+    {box_answer(s, :ok), effects}
+  end
+
+  defp box_asked(%{box: %{open: false}} = s, {:model, _}),
+    do: {box_answer(s, {:error, "Stopped."}), []}
 
   defp box_asked(s, {:preview, steps}) do
     case if(steps == [], do: {:ok, s}, else: plan(s, steps)) do
@@ -713,7 +746,7 @@ defmodule Slussen.Policy do
   defp box_asked(s, {kind, _} = request) when kind in [:model, :rehearse] do
     {:eyg, _, id} = s.box.program
     n = length(s.box.answers) + 1
-    {%{s | box: %{s.box | wait: :work}}, [{:work, id, n, request}]}
+    {%{s | box: %{s.box | wait: :work, work: request}}, [{:work, id, n, request}]}
   end
 
   defp box_asked(s, {:keep, program}), do: {box_answer(%{s | agreed: program}, :ok), []}
@@ -759,7 +792,7 @@ defmodule Slussen.Policy do
          %{running: %{program: {:eyg, _, _} = program, answers: answers}} = s,
          {kind, _} = request
        )
-       when kind in [:box, :page, :line, :preview, :model, :rehearse, :keep] do
+       when kind in [:box, :page, :line, :preview, :model, :rehearse, :keep, :close] do
     s = open_box(%{s | running: nil}, program)
     box_asked(%{s | box: %{s.box | answers: answers}}, request)
   end
@@ -1638,7 +1671,7 @@ defmodule Slussen.Policy do
       desktop: if(s.menu || s.running || s.overview, do: :top, else: :bottom),
       preview: preview(s),
       box:
-        if(s.box && !s.locked,
+        if(s.box && s.box.open && !s.locked,
           do: Box.view(s.box, box_focused?(s), usable_at(s, s.box.spot), s.metrics)
         ),
       overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
@@ -1664,7 +1697,7 @@ defmodule Slussen.Policy do
   end
 
   # Where the windows that would move, or come back, would be, with their titles.
-  defp preview(%{box: %{steps: [_ | _] = steps}, locked: false} = s) do
+  defp preview(%{box: %{open: true, steps: [_ | _] = steps}, locked: false} = s) do
     with {:ok, after_it} <- plan(s, steps) do
       for id <- Enum.reverse(after_it.stack),
           %{hidden: false, rect: {x, y, w, _} = rect} = win <- [after_it.windows[id]],

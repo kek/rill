@@ -615,6 +615,17 @@ defmodule Slussen.RiverAskTest do
     wait(fn -> get(s, ui) == [] and box.() == nil end)
     code = wide
 
+    # Opened again it goes on, until one starts over.
+    wait(fn -> line.() == {"", :line} end)
+    chord(s, [:super, :h])
+    wait(fn -> box.() && box.().focused end)
+    assert "Done." in box.().items and "> hå" in box.().items
+    if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "again")
+    chord(s, [:ctrl, :n])
+    wait(fn -> line.() == {"", :line} and get(s, "policy_state().box.lines") == [] end)
+    chord(s, [:esc])
+    wait(fn -> box.() == nil end)
+
     assert {:ok, {:eyg, file}} = get(s, ~s|save("right")|)
     assert file == "#{s.dir}/right.eyg"
     assert File.read!(file) == "// hå\n// z\n" <> code

@@ -18,7 +18,7 @@ defmodule Slussen.Config do
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
-      # The language model for Super+I, see `Slussen.Ask`.
+      # The language model for Super+A, see `Slussen.Ask`.
       model: nil,
       # Which colors to use: `:light`, `:dark`, or `:auto` to follow the desktop.
       mode: :auto,
@@ -72,7 +72,7 @@ defmodule Slussen.Config do
         "super+r" => :resize_mode,
         "super+`" => :overview,
         "super+z" => :undo,
-        "super+i" => :ask,
+        "super+a" => :ask,
         "super+left" => {:focus, :left},
         "super+right" => {:focus, :right},
         "super+up" => {:focus, :up},

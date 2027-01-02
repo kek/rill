@@ -1,6 +1,6 @@
 defmodule Slussen.Ask do
   @moduledoc """
-  The effects `Model` and `Rehearse` of `Slussen.Eyg`. Super+I uses them, in
+  The effects `Model` and `Rehearse` of `Slussen.Eyg`. Super+A uses them, in
   `priv/eyg/ask.eyg`: a language model writes a program that does what you say.
 
   The model never gets to do anything itself. Its program runs on a copy of the state of the
@@ -21,6 +21,7 @@ defmodule Slussen.Ask do
   require Logger
 
   @patience 185_000
+  @turns 11
 
   @doc """
   Does `{:model, turns}` or `{:rehearse, code}` in a process of its own, and sends the caller
@@ -91,6 +92,9 @@ defmodule Slussen.Ask do
   def chat(turns, policy, p, model) do
     desktop = JSON.encode!(Eyg.desktop(desktop(policy, p, model)))
     instructions = File.read!(Application.app_dir(:slussen, "priv/eyg/ask.md"))
+
+    # Enough to know what "the same as before" is. The first is from the user.
+    turns = turns |> Enum.take(-@turns) |> Enum.drop_while(&(elem(&1, 0) != "User"))
 
     turns =
       for {who, text} <- turns,

@@ -1,4 +1,5 @@
-// Super+I: a box where you say what to do with the windows, and go on until it is right.
+// Ask, on Super+A: a box where you say what to do with the windows, and go on until it is
+// right. It never ends by itself: when the box is closed it waits to be opened again.
 let or = (result, instead) -> { match result { Ok(value) -> { value } Error(_) -> { instead } } }
 let reverse = (list) -> { !list_fold(list, [], (item, done) -> { [item, ..done] }) }
 let join = (first, second) -> { !list_fold(reverse(first), second, (item, done) -> { [item, ..done] }) }
@@ -34,29 +35,38 @@ let think = !fix((think, {turns, tries}) -> {
 // whether its source is shown, instead of what has been said.
 let nothing = {steps: [], code: "", text: ""}
 
-// What the user does next: `Yes`, `Turn` to the source or back, or `Say(text)`.
+// What the user does next: `Yes`, `Turn` to the source or back, `Say(text)` or `Forget`.
 let wait = ({lines, plan, reading}) -> {
   let _ = match reading { True(_) -> { perform Page(plan.code) } False(_) -> { perform Box(lines) } }
   let tab = match reading { True(_) -> { "back" } False(_) -> { "source" } }
+  let new = match !list_pop(lines) { Ok(_) -> { "start over" } Error(_) -> { "" } }
   let keys = match !list_pop(plan.steps) {
-    Ok(_) -> { {empty: "do it", tab: tab} }
-    Error(_) -> { {empty: "", tab: ""} }
+    Ok(_) -> { {empty: "do it", tab: tab, new: new} }
+    Error(_) -> { {empty: "", tab: "", new: new} }
   }
   match or(perform Line(keys), Tab({})) {
     Tab(_) -> { Turn({}) }
+    New(_) -> { Forget({}) }
     Text(text) -> { match !equal(text, "") { True(_) -> { Yes({}) } False(_) -> { Say(text) } } }
   }
 }
 
+// `news` is what the model should know before the next thing that is said.
+let start = {lines: [], turns: [], asked: "", plan: nothing, reading: False({}), news: ""}
+
 let chat = !fix((chat, state) -> {
-  let {lines, turns, asked, plan, reading} = state
+  let {lines, turns, asked, plan, reading, news} = state
   match wait({lines: lines, plan: plan, reading: reading}) {
     Turn(_) -> { chat({reading: !equal(reading, False({})), ..state}) }
     Yes(_) -> {
       match perform Plan(plan.steps) {
         Ok(_) -> {
           let _ = perform Keep({text: plan.text, code: plan.code})
-          ""
+          let _ = perform Preview([])
+          let _ = perform Close({})
+          let news = "(The last plan was carried out.) "
+          let lines = add(lines, "Done.")
+          chat({lines: lines, plan: nothing, reading: False({}), news: news, ..state})
         }
         Error(reason) -> {
           let _ = perform Preview([])
@@ -65,14 +75,18 @@ let chat = !fix((chat, state) -> {
         }
       }
     }
+    Forget(_) -> {
+      let _ = perform Preview([])
+      chat(start)
+    }
     Say(text) -> {
       let lines = add(lines, !string_append("> ", text))
       let asked = match !equal(asked, "") {
         True(_) -> { text }
         False(_) -> { !string_append(asked, !string_append("\n", text)) }
       }
-      let turns = add(turns, User(text))
-      let state = {lines: lines, asked: asked, turns: turns, reading: False({}), ..state}
+      let turns = add(turns, User(!string_append(news, text)))
+      let state = {lines: lines, asked: asked, turns: turns, news: "", reading: False({}), ..state}
       let _ = perform Box(add(lines, "Thinking…"))
       match think({turns: turns, tries: 3}) {
         Error(reason) -> { chat({lines: add(lines, reason), ..state}) }
@@ -98,4 +112,4 @@ let chat = !fix((chat, state) -> {
   }
 })
 
-chat({lines: [], turns: [], asked: "", plan: nothing, reading: False({})})
+chat(start)

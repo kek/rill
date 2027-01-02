@@ -989,7 +989,7 @@ defmodule Slussen.PolicyTest do
     end
 
     {s, []} = ask.(s, {:box, ["Hello"]})
-    {s, []} = ask.(s, {:line, %{empty: "", tab: ""}})
+    {s, []} = ask.(s, {:line, %{empty: "", tab: "", new: ""}})
     assert s.box.answers == [:ok]
     # Nothing to answer with yet.
     assert go(s, {:box, :return}) == s
@@ -1040,11 +1040,35 @@ defmodule Slussen.PolicyTest do
     undone = key(done, :undo)
     assert {at(undone, 1), undone.windows[2].hidden} == {r1, false}
 
-    gone = go(shown, {:box, :escape})
-    assert {gone.box, at(gone, 1), gone.agreed} == {nil, r1, nil}
+    # Escape only hides it, for a while.
+    {gone, [{:later, _, {:program, ^id, {:forget, 1}} = forget}]} = run(shown, [{:box, :escape}])
+    assert {at(gone, 1), gone.agreed} == {r1, nil}
     assert gone.focus_seq > shown.focus_seq
-    assert %{preview: [], programs: [], box: nil} = Policy.view(gone)
+    assert %{preview: [], programs: [%{id: ^id}], box: nil} = Policy.view(gone)
     assert go(gone, {:box, {:text, "x"}}) == gone
+    assert go(gone, {:box, :focus}) == gone
+    again = key(gone, :ask)
+    assert Policy.view(again).box == Policy.view(shown).box
+    assert Policy.view(again).preview == Policy.view(shown).preview
+    assert go(gone, forget).box == nil
+    # Not when it has been opened since.
+    assert go(again, forget) == again
+    assert go(go(again, {:box, :escape}), forget).box != nil
+
+    # The model is stopped, and is not asked while nobody looks.
+    {stopped, [{:stop, ^id}, {:later, _, _}]} = run(busy, [{:box, :escape}])
+    assert List.last(stopped.box.answers) == {:error, "Stopped."}
+    assert go(stopped, {:program, id, {:answer, 3, :late}}) == stopped
+    {stopped, []} = ask.(stopped, {:model, []})
+    assert List.last(stopped.box.answers) == {:error, "Stopped."}
+
+    # A program can also close it, and start over.
+    {closed, [{:later, _, _}]} = ask.(shown, {:close, nil})
+    assert {Policy.view(closed).box, List.last(closed.box.answers)} == {nil, :ok}
+    {s, []} = ask.(typed, {:line, %{empty: "", tab: "", new: "start over"}})
+    assert Policy.view(s).box.items |> Enum.join(" ") =~ "Ctrl+N: start over"
+    s = go(s, {:box, :new})
+    assert {List.last(s.box.answers), s.box.before} == {:new, ""}
 
     locked = go(shown, {:locked, true})
     assert %{box: nil, preview: [], keys: :locked} = Policy.view(locked)
@@ -1060,7 +1084,7 @@ defmodule Slussen.PolicyTest do
       go(s, {:program, id, {:ask, length(s.box.answers) + 1, request}})
     end
 
-    line = {:line, %{empty: "do it", tab: "back"}}
+    line = {:line, %{empty: "do it", tab: "back", new: ""}}
     rows = for i <- 1..100, do: "  let x#{i} = #{i}"
     s = s |> ask.({:box, ["Hello"]}) |> ask.({:page, Enum.join(rows, "\n") <> "\n"}) |> ask.(line)
 
@@ -1075,7 +1099,7 @@ defmodule Slussen.PolicyTest do
     press = fn s, key, n -> Enum.reduce(1..n, s, fn _, s -> go(s, {:box, key}) end) end
 
     {seen, [:separator, "> |", foot | _]} = page.(s)
-    assert foot =~ "Return: do it  Tab: back  Escape: leave it"
+    assert foot =~ "Return: do it  Tab: back  Escape: close"
     assert List.starts_with?(rows, seen) and length(seen) > 10
     %{rect: {x, y, w, h}} = Policy.view(s).box
     assert x + w <= 1000 and y >= 30 and y + h <= 800 and h > 600
@@ -1113,6 +1137,9 @@ defmodule Slussen.PolicyTest do
     assert s.running.answers == [3]
     s = go(s, {:program, id, {:ask, 2, {:box, ["x"]}}})
     assert {s.running, s.box.answers} == {nil, [3, :ok]}
+    # The same key opens it again, and does not start it again.
+    assert (s |> go({:box, :escape}) |> key({:eyg, "x"})).box.answers == [3, :ok]
+    assert (s |> go({:box, :escape}) |> key({:eyg, "y"})).programs == id + 1
   end
 
   test "writing in the box" do
@@ -1163,9 +1190,15 @@ defmodule Slussen.PolicyTest do
     rows = Slussen.Help.rows(config)
     assert {"Super+Return, Super+T", "Terminal"} in rows
     assert {"Super+arrows", "Focus the window that way"} in rows
+    assert [{_, "This list"}, {"Super+A", "Ask" <> _} | _] = rows
     assert {"Super+Shift+Left/Right", "To another monitor"} in rows
     assert {"Super+/, Super+?", "This list"} in rows
     assert {"Super+Space", "Launcher"} in rows
+    assert {"Super+X, Right-click desktop", "Window menu"} in rows
+    assert {"Super+left-drag", "Move"} in rows
+    assert Enum.uniq_by(rows, &elem(&1, 1)) == rows
+    no_key = Slussen.Config.merge(config, %{keys: %{"super+x" => nil}})
+    assert {"Right-click desktop", "Window menu"} in Slussen.Help.rows(no_key)
     refute Enum.any?(rows, fn {keys, _} -> keys =~ ~r/mute|backtab/i end)
     assert length(Slussen.Help.lines(config, 100)) == length(rows)
     assert length(Slussen.Help.lines(config, 10)) <= 10

@@ -64,6 +64,13 @@ defmodule Slussen.AskTest do
     assert_receive {:asked, _, %{"messages" => [_, one, two, three]}}
     assert {one["content"], two["role"]} == {"to the left", "assistant"}
     assert three["content"] =~ "secrets"
+
+    # Of a long conversation only the end, which begins with the user.
+    long = for i <- 1..20, who <- ["User", "Model"], do: {who, "#{who} #{i}"}
+    model = model(["```eyg\nx\n```"])
+    assert {:ok, _} = Ask.chat(long ++ [{"User", "last"}], Policy, s, model)
+    assert_receive {:asked, _, %{"messages" => [_, first | rest]}}
+    assert {first["role"], first["content"], length(rest)} == {"user", "User 16", 10}
   end
 
   test "what does not work" do
