@@ -31,6 +31,11 @@ defmodule Slussen.Keymap do
 
   @named %{
     0xFF08 => :backspace,
+    0xFF09 => :tab,
+    0xFF55 => :page_up,
+    0xFF9A => :page_up,
+    0xFF56 => :page_down,
+    0xFF9B => :page_down,
     0xFF0D => :return,
     0xFF8D => :return,
     0xFF1B => :escape,

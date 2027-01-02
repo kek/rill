@@ -989,13 +989,15 @@ defmodule Slussen.PolicyTest do
     end
 
     {s, []} = ask.(s, {:box, ["Hello"]})
-    {s, []} = ask.(s, {:line, ""})
+    {s, []} = ask.(s, {:line, %{empty: "", tab: ""}})
     assert s.box.answers == [:ok]
     # Nothing to answer with yet.
     assert go(s, {:box, :return}) == s
     typed = Enum.reduce(["a", "b", " ", "å"], s, &go(&2, {:box, {:text, &1}}))
     items = Policy.view(typed).box.items
     assert ["Hello", :separator, "> ab å|", "Return: send" <> _] = items
+    # Nothing to turn to.
+    assert go(s, {:box, :tab}) == s
     sent = go(typed, {:box, :return})
     assert sent.box.answers == [:ok, "ab å"]
     assert go(sent, {:box, :up}).box.before == "ab å"
@@ -1048,6 +1050,58 @@ defmodule Slussen.PolicyTest do
     assert %{box: nil, preview: [], keys: :locked} = Policy.view(locked)
     assert Policy.view(go(locked, {:locked, false})).box.focused == false
     assert key(go(three(), {:locked, true}), :ask).box == nil
+  end
+
+  test "a long text in the box" do
+    s = three() |> key(:ask)
+    id = s.programs
+
+    ask = fn s, request ->
+      go(s, {:program, id, {:ask, length(s.box.answers) + 1, request}})
+    end
+
+    line = {:line, %{empty: "do it", tab: "back"}}
+    rows = for i <- 1..100, do: "  let x#{i} = #{i}"
+    s = s |> ask.({:box, ["Hello"]}) |> ask.({:page, Enum.join(rows, "\n") <> "\n"}) |> ask.(line)
+
+    page = fn s ->
+      s
+      |> Policy.view()
+      |> Map.get(:box)
+      |> Map.get(:items)
+      |> Enum.split_while(&(&1 != :separator))
+    end
+
+    press = fn s, key, n -> Enum.reduce(1..n, s, fn _, s -> go(s, {:box, key}) end) end
+
+    {seen, [:separator, "> |", foot | _]} = page.(s)
+    assert foot =~ "Return: do it  Tab: back  Escape: leave it"
+    assert List.starts_with?(rows, seen) and length(seen) > 10
+    %{rect: {x, y, w, h}} = Policy.view(s).box
+    assert x + w <= 1000 and y >= 30 and y + h <= 800 and h > 600
+    assert s |> press.(:down, 2) |> page.() |> elem(0) |> hd() == "  let x3 = 3"
+    assert press.(s, :up, 1) == s
+    # All of it can be reached, without gaps.
+    pages = Enum.scan(1..20, s, fn _, s -> press.(s, :page_down, 1) end)
+    assert Enum.uniq(seen ++ Enum.flat_map(pages, &elem(page.(&1), 0))) == rows
+    assert pages |> List.last() |> press.(:page_up, 20) |> page.() == page.(s)
+
+    assert List.last(go(s, {:box, :tab}).box.answers) == :tab
+    assert List.last(go(s, {:box, :return}).box.answers) == ""
+    typed = s |> go({:box, {:text, "x"}}) |> go({:box, :return})
+    assert List.last(typed.box.answers) == "x"
+
+    # A short one takes no more room than it needs, and a wide one is cut and not lost.
+    short = s |> ask.({:page, "a\n\n\tb"}) |> ask.(line)
+    assert {["a", "", "  b"], [_, _, foot]} = page.(short)
+    refute foot =~ "scroll"
+    wide = s |> ask.({:page, "  " <> String.duplicate("ab ", 60)}) |> ask.(line)
+    assert wide |> page.() |> elem(0) |> Enum.join() == "  " <> String.duplicate("ab ", 60)
+    assert {["Hello"], _} = s |> ask.({:box, ["Hello"]}) |> page.()
+
+    # From before there were pages.
+    old = %{s | box: Map.drop(s.box, [:page, :top, :tab])}
+    assert %{page: nil} = Policy.migrate(old).box
   end
 
   test "a program in EYG that opens a box after picking a window" do

@@ -45,10 +45,11 @@ defmodule Slussen.EygTest do
     steps = [{:place, 1, @a}, {:hide, 2}]
     worked = %{steps: steps, text: ""}
     user = &{"User", &1}
+    yes = %{empty: "do it", tab: "source"}
 
     talk = [
       {{:box, []}, :ok},
-      {{:line, ""}, "left"},
+      {{:line, %{empty: "", tab: ""}}, "left"},
       {{:box, ["> left", "Thinking…"]}, :ok},
       {{:model, [user.("left")]}, m.("1")},
       {{:rehearse, "c1"}, {:error, "bad"}},
@@ -56,17 +57,24 @@ defmodule Slussen.EygTest do
       {{:rehearse, "c2"}, worked},
       {{:preview, steps}, ["Hide x"]},
       {{:box, ["> left", "2", "Hide x"]}, :ok},
-      {{:line, "do it"}, "why"},
+      {{:line, yes}, "why"},
       {:any, :ok},
       {:any, m.("3")},
       # Only an answer: the plan is still there.
       {{:rehearse, "c3"}, %{steps: [], text: "Because."}},
       {{:box, ["> left", "2", "Hide x", "> why", "Because."]}, :ok},
-      {{:line, "do it"}, "more"},
+      {{:line, yes}, "more"},
       {:any, :ok},
       {:any, {:error, "Busy"}},
       {:any, :ok},
-      {{:line, "do it"}, ""},
+      # Reading the source, and back again, and then yes from there.
+      {{:line, yes}, :tab},
+      {{:page, "c2"}, :ok},
+      {{:line, %{yes | tab: "back"}}, :tab},
+      {{:box, ["> left", "2", "Hide x", "> why", "Because.", "> more", "Busy"]}, :ok},
+      {{:line, yes}, :tab},
+      {{:page, "c2"}, :ok},
+      {{:line, %{yes | tab: "back"}}, ""},
       {{:plan, steps}, :ok},
       {{:keep, %{text: "left", code: "c2"}}, :ok}
     ]

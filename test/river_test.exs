@@ -583,6 +583,16 @@ defmodule Slussen.RiverAskTest do
     assert ["> hå", "To the right.", :separator | _] = box.().items
     if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "box")
 
+    # The program can be read first.
+    chord(s, [:tab])
+    wait(fn -> line.() == {"", :line} and get(s, "policy_state().box.page") == code end)
+    assert "match perform Desktop({}) {" == hd(box.().items)
+    if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "source")
+    chord(s, [:down])
+    chord(s, [:tab])
+    wait(fn -> line.() == {"", :line} and get(s, "policy_state().box.page") == nil end)
+    assert ["> hå" | _] = box.().items
+
     # The window can be used meanwhile, and a click on the box gives it the keyboard again.
     s |> move({100, 300}) |> click()
     wait(fn -> box.().focused == false end)

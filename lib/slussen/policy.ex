@@ -75,12 +75,15 @@ defmodule Slussen.Policy do
         state
       )
 
+    # One that is open, from before it had all of this.
+    box = state.box && Map.merge(Box.new(state.box.program, state.box.spot), state.box)
     running = state.running
     running = if running && running.version == Interaction.version(), do: running
 
     %{
       state
       | running: running,
+        box: box,
         windows: Map.new(state.windows, fn {id, w} -> {id, Map.merge(@window, w)} end)
     }
   end
@@ -442,8 +445,8 @@ defmodule Slussen.Policy do
   def handle(s, {:box, :escape}), do: {close_box(s), []}
 
   def handle(s, {:box, input}) do
-    case Box.input(s.box, input) do
-      {:line, text, box} -> {box_answer(%{s | box: box}, text), []}
+    case Box.input(s.box, input, usable_at(s, s.box.spot), s.metrics) do
+      {:line, answer, box} -> {box_answer(%{s | box: box}, answer), []}
       box -> {%{s | box: box}, []}
     end
   end
@@ -691,10 +694,14 @@ defmodule Slussen.Policy do
   defp box_answer(s, answer),
     do: %{s | box: %{s.box | answers: s.box.answers ++ [answer], wait: nil}}
 
-  defp box_asked(s, {:box, lines}), do: {box_answer(%{s | box: %{s.box | lines: lines}}, :ok), []}
+  defp box_asked(s, {:box, lines}),
+    do: {box_answer(%{s | box: %{s.box | lines: lines, page: nil}}, :ok), []}
 
-  defp box_asked(s, {:line, hint}),
-    do: {%{s | box: %{s.box | wait: :line, hint: hint}}, []}
+  defp box_asked(s, {:page, text}),
+    do: {box_answer(%{s | box: %{s.box | page: text, top: 0}}, :ok), []}
+
+  defp box_asked(s, {:line, %{empty: empty, tab: tab}}),
+    do: {%{s | box: %{s.box | wait: :line, hint: empty, tab: tab}}, []}
 
   defp box_asked(s, {:preview, steps}) do
     case if(steps == [], do: {:ok, s}, else: plan(s, steps)) do
@@ -752,7 +759,7 @@ defmodule Slussen.Policy do
          %{running: %{program: {:eyg, _, _} = program, answers: answers}} = s,
          {kind, _} = request
        )
-       when kind in [:box, :line, :preview, :model, :rehearse, :keep] do
+       when kind in [:box, :page, :line, :preview, :model, :rehearse, :keep] do
     s = open_box(%{s | running: nil}, program)
     box_asked(%{s | box: %{s.box | answers: answers}}, request)
   end

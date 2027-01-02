@@ -18,7 +18,8 @@ defmodule Slussen.Eyg do
   | Effect | Argument | Answer |
   |---|---|---|
   | `Box` | lines of text, which replace those in the box | `{}` at once |
-  | `Line` | what Return does on an empty line, or `""` | what the user wrote |
+  | `Page` | a long text, such as a program | `{}` at once. It can be scrolled, and is there until the next `Box` |
+  | `Line` | `{empty, tab}`: what Return does on an empty line, and what Tab does, or `""` | `Text(text)` that the user wrote, or `Tab({})` |
   | `Preview` | steps, as for `Plan`; none to take it away | what does not show as a place, as lines. Nothing moves |
   | `Model` | `[User(text), Model(text), …]` | `{said, code, answer}` from the model in the config, which is also told about the desktop |
   | `Rehearse` | a program | `{steps, text}`: what it would do, and how it ended |
@@ -132,7 +133,9 @@ defmodule Slussen.Eyg do
       "Desktop" => effect(record([]), desktop),
       "Plan" => effect(list(step), record([])),
       "Box" => effect(list(string()), record([])),
-      "Line" => effect(string(), string()),
+      "Page" => effect(string(), record([])),
+      "Line" =>
+        effect(record(empty: string(), tab: string()), union(Text: string(), Tab: record([]))),
       "Preview" => effect(list(step), list(string())),
       "Model" =>
         effect(
@@ -151,7 +154,11 @@ defmodule Slussen.Eyg do
   defp request("Desktop", _), do: :desktop
   defp request("Plan", steps), do: {:plan, Enum.map(steps, &step/1)}
   defp request("Box", lines), do: {:box, lines}
-  defp request("Line", hint), do: {:line, hint}
+  defp request("Page", text), do: {:page, text}
+
+  defp request("Line", %{"empty" => empty, "tab" => tab}),
+    do: {:line, %{empty: empty, tab: tab}}
+
   defp request("Preview", steps), do: {:preview, Enum.map(steps, &step/1)}
 
   defp request("Model", turns),
@@ -168,8 +175,11 @@ defmodule Slussen.Eyg do
   defp step(%{"tag" => "Show", "value" => id}), do: {:show, id}
 
   defp answer(_, {:error, reason}), do: {:error, String.slice(reason, 0, 500)}
-  defp answer(effect, :ok) when effect in ["Plan", "Box", "Keep"], do: {:ok, %{}}
-  defp answer(effect, value) when effect in ["Line", "Preview", "Model"], do: {:ok, value}
+  defp answer(effect, :ok) when effect in ["Plan", "Box", "Page", "Keep"], do: {:ok, %{}}
+  defp answer(effect, value) when effect in ["Preview", "Model"], do: {:ok, value}
+
+  defp answer("Line", :tab), do: {:ok, tag("Tab", %{})}
+  defp answer("Line", text), do: {:ok, tag("Text", text)}
 
   defp answer("Rehearse", %{steps: steps, text: text}),
     do: {:ok, %{steps: Enum.map(steps, &tagged/1), text: text}}

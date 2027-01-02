@@ -175,6 +175,7 @@ program in [EYG](#programs-in-eyg) for it, and slussen shows where the windows w
 
 - Return, with nothing written, does it. Super+Z takes it back afterwards.
 - Or write what to change, such as "a bit wider", and go on until it is right.
+- Tab shows the program that the model wrote, and goes back.
 - Escape closes the box, and nothing has moved.
 
 The other windows can be used meanwhile. A click on the box, or Super+I, goes back to it.
@@ -251,7 +252,7 @@ Give it a key in the config:
     "super+s" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
 
 The file is read each time it starts. The effects are described in `Slussen.Eyg`. `PickWindow`,
-`Sweep`, `Rect`, `Desktop` and `Plan` arrange windows. `Box`, `Line`, `Preview`, `Model`,
+`Sweep`, `Rect`, `Desktop` and `Plan` arrange windows. `Box`, `Line`, `Page`, `Preview`, `Model`,
 `Rehearse` and `Keep` are for a program with a box of its own, as that of Super+I, which is in
 `priv/eyg/ask.eyg`. With `Model` a program can send what it knows, such as titles, to the
 model in the config.
