@@ -357,6 +357,16 @@ defmodule Slussen.RiverHideTest do
     assert shown.(two)
     assert window(s, "two").rect == {x, y, w, h}
 
+    # Undo brings it back in front of the other one, where its picture ends.
+    chord(s, [:super, :h])
+    wait(fn -> at.(two) end)
+    assert get(s, "policy_state().focus") == one
+    chord(s, [:super, :z])
+    wait(done)
+    assert shown.(two)
+    assert get(s, "policy_state().focus") == two
+    assert state.("List.last(for {:window, id} <- &1.order, do: id)") == two
+
     # Until its picture is there all of it stays in front, though the other one was raised.
     seen =
       get(s, """

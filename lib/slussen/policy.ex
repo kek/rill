@@ -1055,16 +1055,22 @@ defmodule Slussen.Policy do
   # Remember where everything is, before changing it.
   defp note(s) do
     now = places(s)
+    order = Map.take(s, [:stack, :mru, :focus])
 
-    if s.history != [] and same?(hd(s.history), now),
-      do: s,
-      else: %{s | history: Enum.take([now | s.history], @undo)}
+    # The order may be another although nothing has moved.
+    older = if s.history != [] and same?(hd(s.history), now), do: tl(s.history), else: s.history
+    %{s | history: Enum.take([Map.put(now, :order, order) | older], @undo)}
   end
 
   # Windows opened or closed since then do not count.
-  defp same?(was, now), do: Enum.all?(was, fn {id, place} -> Map.get(now, id, place) == place end)
+  defp same?(was, now) do
+    was |> Map.delete(:order) |> Enum.all?(fn {id, place} -> Map.get(now, id, place) == place end)
+  end
 
   defp back_to(s, was) do
+    {order, was} = Map.pop(was, :order)
+    back = for {id, %{hidden: false}} <- was, s.windows[id][:hidden], do: id
+
     s =
       Enum.reduce(was, s, fn {id, place}, s ->
         update(s, id, fn w ->
@@ -1077,8 +1083,30 @@ defmodule Slussen.Policy do
         end)
       end)
 
+    s = if order && back != [], do: reorder(s, order, back), else: s
     s = if s.focus && s.windows[s.focus].hidden, do: %{s | focus: nil}, else: s
     s |> reflow() |> refocus()
+  end
+
+  # Windows that come `back` go where they were among the others. If one of them had the
+  # focus, another window was raised when it was hidden, so then all of the order is put back.
+  defp reorder(s, order, back) do
+    if order.focus in back do
+      again = fn was, now -> Enum.reject(now, &(&1 in was)) ++ Enum.filter(was, &(&1 in now)) end
+      s = %{s | stack: again.(order.stack, s.stack), mru: again.(order.mru, s.mru)}
+      activate(s, order.focus)
+    else
+      # Right below those it was below, and not above one that has been used since. From
+      # the top, so that those above are already there.
+      order.stack
+      |> Enum.filter(&(&1 in back))
+      |> Enum.reduce(s, fn id, s ->
+        above = Enum.take_while(order.stack, &(&1 != id))
+        rest = List.delete(s.stack, id)
+        {under, over} = rest |> Enum.reverse() |> Enum.split_while(&(&1 not in above))
+        %{s | stack: Enum.reverse(over) ++ [id | Enum.reverse(under)]}
+      end)
+    end
   end
 
   ## Plans: what a program may do to the desktop

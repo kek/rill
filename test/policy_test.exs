@@ -377,6 +377,38 @@ defmodule Slussen.PolicyTest do
     assert at(s, 1) == start[1]
   end
 
+  test "undo of hiding brings back the order and the focus" do
+    order = &{&1.stack, &1.mru, &1.focus}
+    # The one used before is not the next in the stack.
+    s = three() |> key({:activate, 1}) |> key({:activate, 3})
+    {:ok, s} = Policy.plan(s, [{:focus, 2}, {:focus, 3}])
+    s = %{s | stack: [3, 1, 2]}
+    hidden = key(s, :hide)
+    assert hidden.focus == 2
+    assert order.(key(hidden, :undo)) == order.(s)
+    assert key(hidden, :undo).focus_seq > hidden.focus_seq
+
+    # Also from a plan, after a click on another window, and with new and closed ones.
+    {:ok, planned} = Policy.plan(s, [{:hide, 3}, {:hide, 1}])
+    assert order.(key(planned, :undo)) == order.(s)
+    assert order.(hidden |> go({:interact, 1}) |> key(:undo)) == order.(s)
+    assert %{stack: [3, 2], focus: 3} = hidden |> go({:closed, 1}) |> key(:undo)
+
+    # One that did not have the focus goes back under the others.
+    back = s |> go({:request, 1, :minimize}) |> key(:undo)
+    assert {back.stack, back.focus} == {[3, 1, 2], 3}
+    back = s |> go({:request, 1, :minimize}) |> go({:interact, 2}) |> key(:undo)
+    assert {back.stack, back.focus} == {[2, 3, 1], 2}
+
+    # Undoing a move leaves the order as it is.
+    {:ok, moved} = Policy.plan(s, [{:place, 3, {10, 40, 200, 100}}])
+    back = moved |> go({:interact, 2}) |> key(:undo)
+    assert {back.focus, hd(back.stack), at(back, 3)} == {2, 2, at(s, 3)}
+    # From before there was an order to go back to.
+    old = %{hidden | history: Enum.map(hidden.history, &Map.delete(&1, :order))}
+    refute key(old, :undo).windows[3].hidden
+  end
+
   test "a plan with anything wrong in it changes nothing" do
     s = three()
     good = {:place, 1, {10, 40, 200, 100}}
