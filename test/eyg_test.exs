@@ -39,6 +39,51 @@ defmodule Slussen.EygTest do
     assert Eyg.next(forever, [], timeout: 100) == {:error, "it took too long"}
   end
 
+  test "the box of Super+I: a second try, a change, and then yes" do
+    code = File.read!("priv/eyg/ask.eyg")
+    m = &%{said: &1, code: "c" <> &1, answer: "a" <> &1}
+    steps = [{:place, 1, @a}, {:hide, 2}]
+    worked = %{steps: steps, text: ""}
+    user = &{"User", &1}
+
+    talk = [
+      {{:box, []}, :ok},
+      {{:line, ""}, "left"},
+      {{:box, ["> left", "Thinking…"]}, :ok},
+      {{:model, [user.("left")]}, m.("1")},
+      {{:rehearse, "c1"}, {:error, "bad"}},
+      {:any, m.("2")},
+      {{:rehearse, "c2"}, worked},
+      {{:preview, steps}, ["Hide x"]},
+      {{:box, ["> left", "2", "Hide x"]}, :ok},
+      {{:line, "do it"}, "why"},
+      {:any, :ok},
+      {:any, m.("3")},
+      # Only an answer: the plan is still there.
+      {{:rehearse, "c3"}, %{steps: [], text: "Because."}},
+      {{:box, ["> left", "2", "Hide x", "> why", "Because."]}, :ok},
+      {{:line, "do it"}, "more"},
+      {:any, :ok},
+      {:any, {:error, "Busy"}},
+      {:any, :ok},
+      {{:line, "do it"}, ""},
+      {{:plan, steps}, :ok},
+      {{:keep, %{text: "left", code: "c2"}}, :ok}
+    ]
+
+    answers =
+      for {request, answer} <- talk, reduce: [] do
+        answers ->
+          assert {:ask, got} = Eyg.next(code, answers)
+          if request != :any, do: assert(got == request)
+          answers ++ [answer]
+      end
+
+    assert Eyg.next(code, answers) == {:done, ""}
+    # A window was closed meanwhile.
+    assert {:ask, {:preview, []}} = Eyg.next(code, Enum.drop(answers, -2) ++ [{:error, "gone"}])
+  end
+
   test "in a process of its own" do
     Eyg.run(7, "x/swap.eyg", @swap, [1])
     assert_receive {:program, 7, {:ask, 2, {:pick_window, [1]}}}, 5_000

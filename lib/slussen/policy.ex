@@ -14,7 +14,7 @@ defmodule Slussen.Policy do
   """
 
   import Bitwise
-  alias Slussen.Interaction
+  alias Slussen.{Box, Interaction}
 
   @left 0x110
   @right 0x111
@@ -55,11 +55,10 @@ defmodule Slussen.Policy do
           # The program that waits for the user, see `Slussen.Interaction`: what it is,
           # its answers so far, what it asks for now, and where a sweep started.
           running: nil,
-          # What a model wants to do with the windows, see `Slussen.Ask`: `text` is what
-          # the user wrote, or `nil` while they do, and `steps` the plan when there is one.
-          proposal: nil,
-          # How many times it has been asked, and the last program that was agreed to.
-          asks: 0,
+          # A program in EYG with a box in the corner, see `Slussen.Eyg`, and what is written
+          # there. It has the keyboard as long as `seq` is `focus_seq`.
+          box: nil,
+          # The last program from a model that was agreed to.
           agreed: nil,
           # How many in EYG have been started, to tell them apart.
           programs: 0,
@@ -93,7 +92,7 @@ defmodule Slussen.Policy do
   def handle(s, {:pointer, x, y}), do: {%{s | pointer: {x, y}}, []}
 
   def handle(s, {:locked, true}),
-    do: {%{idle(s) | locked: true, proposal: nil}, []}
+    do: {%{idle(s) | locked: true}, []}
 
   def handle(s, {:locked, false}), do: {refocus(%{s | locked: false}), []}
 
@@ -292,10 +291,6 @@ defmodule Slussen.Policy do
     end
   end
 
-  # A plan that is shown: the left button agrees, like Return.
-  def handle(%{proposal: %{steps: [_ | _]}} = s, {:desktop, :press, button, at}),
-    do: decide(%{s | pointer: at}, button == @left)
-
   # The list of shortcuts goes away on any click.
   def handle(%{menu: %{help: true}} = s, {:desktop, :press, _, at}),
     do: {%{s | pointer: at, menu: nil}, []}
@@ -378,15 +373,6 @@ defmodule Slussen.Policy do
 
   def handle(s, {:key, {:shift, action}}), do: handle(s, {:key, action})
 
-  def handle(%{proposal: %{steps: [_ | _]}} = s, {:key, action}) do
-    case action do
-      :accept -> decide(s, true)
-      :cancel -> decide(s, false)
-      {select, _} when select in [:select, :select_side] -> {s, []}
-      other -> handle(%{s | proposal: nil}, {:key, other})
-    end
-  end
-
   # And on any key, which does what it always does.
   def handle(%{menu: %{help: true}} = s, {:key, action}) do
     if action in [:help, :cancel, :accept] or match?({:select, _}, action),
@@ -440,25 +426,25 @@ defmodule Slussen.Policy do
     end
   end
 
-  # From `Slussen.Ask`, about what was asked last.
-  def handle(%{proposal: %{id: id} = proposal} = s, {:ask, id, event}) do
+  def handle(%{box: %{program: {:eyg, _, id}} = box} = s, {:program, id, event}) do
+    n = length(box.answers) + 1
+
     case event do
-      {:thinking, text} ->
-        {%{s | proposal: %{proposal | text: text}}, []}
+      :done -> {close_box(s), []}
+      {:ask, ^n, request} -> box_asked(s, request)
+      {:answer, ^n, answer} when box.wait == :work -> {box_answer(s, answer), []}
+      _ -> {s, []}
+    end
+  end
 
-      {:plan, steps, code} ->
-        # The windows may have changed while the model was thinking.
-        case plan(s, steps) do
-          {:ok, _} -> {%{idle(s) | proposal: %{proposal | steps: steps, code: code}}, []}
-          {:error, reason} -> {%{s | proposal: nil}, [{:say, "Not possible any more: " <> reason}]}
-        end
+  def handle(%{box: nil} = s, {:box, _}), do: {s, []}
+  def handle(s, {:box, :focus}), do: {focus_box(s), []}
+  def handle(s, {:box, :escape}), do: {close_box(s), []}
 
-      # Unless there is a plan to decide about.
-      :done when proposal.steps == nil ->
-        {%{s | proposal: nil}, []}
-
-      _ ->
-        {s, []}
+  def handle(s, {:box, input}) do
+    case Box.input(s.box, input) do
+      {:line, text, box} -> {box_answer(%{s | box: box}, text), []}
+      box -> {%{s | box: box}, []}
     end
   end
 
@@ -498,13 +484,13 @@ defmodule Slussen.Policy do
     do: start(%{s | menu: nil, switcher: nil, op: nil, overview: nil}, {program, []})
 
   def action(%{locked: true} = s, :ask), do: {s, []}
-  # Still being written.
-  def action(%{proposal: %{text: nil}} = s, :ask), do: {s, []}
+
+  def action(%{box: %{program: {:eyg, {:own, "ask.eyg"}, _}}} = s, :ask),
+    do: {focus_box(idle(s)), []}
 
   def action(s, :ask) do
-    id = s.asks + 1
-    proposal = %{id: id, text: nil, steps: nil, code: nil}
-    {%{idle(s) | asks: id, proposal: proposal}, [{:ask, id}]}
+    s = %{idle(s) | programs: s.programs + 1}
+    {open_box(s, {:eyg, {:own, "ask.eyg"}, s.programs}), []}
   end
 
   def action(%{locked: true} = s, {:eyg, _}), do: {s, []}
@@ -682,17 +668,56 @@ defmodule Slussen.Policy do
   # Nothing that has begun and waits for the user.
   defp idle(s), do: %{s | menu: nil, running: nil, switcher: nil, op: nil, overview: nil}
 
-  # Checked again, since a window may have closed while the plan was shown.
-  defp decide(%{proposal: proposal} = s, true) do
-    s = %{s | proposal: nil}
+  ## The box of a program in EYG
 
-    case plan(s, proposal.steps) do
-      {:ok, s} -> {%{s | agreed: Map.take(proposal, [:text, :code])}, []}
-      {:error, reason} -> {s, [{:say, "Not possible any more: " <> reason}]}
+  defp open_box(s, program) do
+    spot = if win = s.windows[s.focus], do: center(win.rect || {0, 0, 0, 0}), else: s.pointer
+    focus_box(%{s | box: Box.new(program, spot)})
+  end
+
+  defp focus_box(s) do
+    seq = s.focus_seq + 1
+    %{s | focus_seq: seq, box: %{s.box | seq: seq}}
+  end
+
+  # Anything else that gets focus takes it from the box.
+  defp box_focused?(s), do: s.box != nil and not s.locked and s.box.seq == s.focus_seq
+
+  defp close_box(s) do
+    gone = %{s | box: nil}
+    if box_focused?(s), do: refocus(gone), else: gone
+  end
+
+  defp box_answer(s, answer),
+    do: %{s | box: %{s.box | answers: s.box.answers ++ [answer], wait: nil}}
+
+  defp box_asked(s, {:box, lines}), do: {box_answer(%{s | box: %{s.box | lines: lines}}, :ok), []}
+
+  defp box_asked(s, {:line, hint}),
+    do: {%{s | box: %{s.box | wait: :line, hint: hint}}, []}
+
+  defp box_asked(s, {:preview, steps}) do
+    case if(steps == [], do: {:ok, s}, else: plan(s, steps)) do
+      {:ok, _} -> {box_answer(%{s | box: %{s.box | steps: steps}}, others(s, steps)), []}
+      error -> {box_answer(s, error), []}
     end
   end
 
-  defp decide(s, false), do: {%{s | proposal: nil}, []}
+  defp box_asked(s, {kind, _} = request) when kind in [:model, :rehearse] do
+    {:eyg, _, id} = s.box.program
+    n = length(s.box.answers) + 1
+    {%{s | box: %{s.box | wait: :work}}, [{:work, id, n, request}]}
+  end
+
+  defp box_asked(s, {:keep, program}), do: {box_answer(%{s | agreed: program}, :ok), []}
+
+  defp box_asked(s, request) when request == :sweep or elem(request, 0) == :pick_window,
+    do: {box_answer(s, {:error, "not while the box is open"}), []}
+
+  defp box_asked(s, request) do
+    {answer, s, effects} = perform(s, request)
+    {box_answer(s, answer), effects}
+  end
 
   ## Running a `Slussen.Interaction`
 
@@ -721,6 +746,16 @@ defmodule Slussen.Policy do
   defp asked(s, request)
        when request == :sweep or (is_tuple(request) and elem(request, 0) == :pick_window),
        do: {%{s | running: %{s.running | asks: request}}, []}
+
+  # Its first use of the box. The windows are free again.
+  defp asked(
+         %{running: %{program: {:eyg, _, _} = program, answers: answers}} = s,
+         {kind, _} = request
+       )
+       when kind in [:box, :line, :preview, :model, :rehearse, :keep] do
+    s = open_box(%{s | running: nil}, program)
+    box_asked(%{s | box: %{s.box | answers: answers}}, request)
+  end
 
   defp asked(s, request) do
     {answer, s, effects} = perform(s, request)
@@ -1565,24 +1600,26 @@ defmodule Slussen.Policy do
       focus_seq: s.focus_seq,
       op: s.op && Map.take(s.op, [:kind, :id, :edges]),
       # Takes every click while a menu is open or a window is being picked.
-      desktop: if(s.menu || s.running || s.overview || shown?(s), do: :top, else: :bottom),
-      preview: if(shown?(s), do: preview(s), else: []),
+      desktop: if(s.menu || s.running || s.overview, do: :top, else: :bottom),
+      preview: preview(s),
+      box:
+        if(s.box && !s.locked,
+          do: Box.view(s.box, box_focused?(s), usable_at(s, s.box.spot), s.metrics)
+        ),
       overview: if(s.overview, do: %{slots: slots(s), selected: s.overview.selected}),
       switcher: if(s.switcher, do: row(s)),
       cursor: if(s.running, do: :crosshair, else: :default),
       list: list(s),
-      # Runs as long as it is here.
-      program:
-        with %{program: {:eyg, file, id}, answers: answers} <- s.running do
+      # Each runs as long as it is here.
+      programs:
+        for %{program: {:eyg, file, id}, answers: answers} <- [s.running, s.box] do
           %{id: id, file: file, answers: answers}
-        else
-          _ -> nil
         end,
       outline: if(s.running && s.running.from, do: sweep(s.running.from, s.pointer)),
       keys:
         cond do
           s.locked -> :locked
-          s.menu || s.running || s.switcher || s.overview || shown?(s) -> :modal
+          s.menu || s.running || s.switcher || s.overview -> :modal
           match?(%{was: _}, s.op) -> :modal
           true -> :normal
         end,
@@ -1591,11 +1628,9 @@ defmodule Slussen.Policy do
     }
   end
 
-  defp shown?(s), do: match?(%{steps: [_ | _]}, s.proposal)
-
   # Where the windows that would move, or come back, would be, with their titles.
-  defp preview(s) do
-    with {:ok, after_it} <- plan(s, s.proposal.steps) do
+  defp preview(%{box: %{steps: [_ | _] = steps}, locked: false} = s) do
+    with {:ok, after_it} <- plan(s, steps) do
       for id <- Enum.reverse(after_it.stack),
           %{hidden: false, rect: {x, y, w, _} = rect} = win <- [after_it.windows[id]],
           was = s.windows[id],
@@ -1610,19 +1645,13 @@ defmodule Slussen.Policy do
     end
   end
 
+  defp preview(_), do: []
+
   # What a plan does that does not show as a place.
-  defp others(s) do
-    for {kind, id} <- s.proposal.steps, kind in [:hide, :focus], win = s.windows[id] do
+  defp others(s, steps) do
+    for {kind, id} <- steps, kind in [:hide, :focus], win = s.windows[id] do
       if(kind == :hide, do: "Hide ", else: "Focus ") <> label(win)
     end
-  end
-
-  # At the bottom of the monitor with the pointer.
-  defp note_list(s, lines) do
-    {w, h} = menu_size(s, Enum.map(lines, &{&1, nil}))
-    {ox, oy, ow, oh} = usable_at(s, s.pointer)
-    rect = {ox + max(div(ow - w, 2), 0), oy + max(oh - h - 24, 0), w, h}
-    %{kind: :title, items: lines, hover: nil, rect: rect}
   end
 
   defp list(%{menu: %{} = m}),
@@ -1641,12 +1670,6 @@ defmodule Slussen.Policy do
       _ -> nil
     end
   end
-
-  defp list(%{proposal: %{steps: [_ | _]}} = s),
-    do: note_list(s, others(s) ++ ["Return: do it    Escape: leave it"])
-
-  defp list(%{proposal: %{text: text}, locked: false} = s) when text != nil,
-    do: note_list(s, ["Thinking: " <> shorten(text, 48)])
 
   defp list(_), do: nil
 

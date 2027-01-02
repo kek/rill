@@ -11,7 +11,7 @@ defmodule Slussen.WM do
   use GenServer
   require Logger
   import Bitwise
-  alias Slussen.{Anim, Font, Keys, Thumbs}
+  alias Slussen.{Anim, Font, Keymap, Keys, Thumbs}
   alias Slussen.Wayland.Conn
 
   @pointer 1
@@ -175,13 +175,25 @@ defmodule Slussen.WM do
   end
 
   # From `Slussen.Eyg` and `Slussen.Ask`.
-  def handle_info({from, _, {:say, text}}, s) when from in [:program, :ask] do
+  def handle_info({:program, _, {:say, text}}, s) do
     Slussen.Reload.notify(text)
     {:noreply, s}
   end
 
-  def handle_info({from, _, _} = event, s) when from in [:program, :ask],
+  def handle_info({:program, _, _} = event, s),
     do: {:noreply, s |> tell(event) |> poke() |> flush()}
+
+  # A key that is held down in the box.
+  def handle_info({:repeat, ref, input}, s) do
+    case s[:keyboard] do
+      %{repeat: ^ref, every: every} ->
+        Process.send_after(self(), {:repeat, ref, input}, every)
+        {:noreply, s |> tell({:box, input}) |> poke() |> flush()}
+
+      _ ->
+        {:noreply, s}
+    end
+  end
 
   def handle_info(_, s), do: {:noreply, s}
 
@@ -348,6 +360,45 @@ defmodule Slussen.WM do
     end
   end
 
+  # The keyboard, which is only ours while the box has it.
+  defp wayland({id, "wl_keyboard", name, args}, %{keyboard: %{obj: id} = k} = s) do
+    case {name, args} do
+      {:keymap, [format, fd, size]} ->
+        text = keymap(fd, size)
+        if format == 1 and text != nil, do: put_in(s.keyboard.map, Keymap.parse(text)), else: s
+
+      {:repeat_info, [rate, delay]} ->
+        every = if rate > 0, do: div(1000, rate)
+        %{s | keyboard: %{k | every: every, delay: delay}}
+
+      {:modifiers, [_, down, latched, locked, group]} ->
+        %{s | keyboard: %{k | mods: down ||| latched ||| locked, group: group}}
+
+      {:key, [_, _, key, 1]} ->
+        input = k.map && Keymap.input(k.map, key, k.mods, k.group)
+        ref = make_ref()
+
+        if input && k.every && input not in [:return, :escape],
+          do: Process.send_after(self(), {:repeat, ref, input}, k.delay)
+
+        s = %{s | keyboard: %{k | repeat: ref, held: key}}
+        if input, do: tell(s, {:box, input}), else: s
+
+      {:key, [_, _, key, 0]} when key == k.held ->
+        %{s | keyboard: %{k | repeat: nil}}
+
+      {:leave, _} ->
+        %{s | keyboard: %{k | repeat: nil}}
+
+      _ ->
+        s
+    end
+  rescue
+    e ->
+      Logger.error("keyboard: " <> Exception.format(:error, e, __STACKTRACE__))
+      s
+  end
+
   defp wayland({_, "wl_pointer", :enter, [serial, surface, x, y]}, s) do
     s = %{s | ptr: %{surface: surface, serial: serial, x: x, y: y}, cursor_sent: nil}
     s |> pointer_event(:motion, nil) |> cursor()
@@ -408,6 +459,36 @@ defmodule Slussen.WM do
     end
   end
 
+  # When the box is first opened, also if slussen started before there was one.
+  defp keyboard(%{keyboard: %{}} = s), do: s
+
+  defp keyboard(s) do
+    case Enum.find(s.conn.objects, &match?({_, {"wl_seat", _}}, &1)) do
+      {seat, _} ->
+        {s, obj} = create(s, seat, :get_keyboard, [:new])
+        k = %{obj: obj, map: nil, mods: 0, group: 0, every: nil, delay: 0, repeat: nil, held: nil}
+        Map.put(s, :keyboard, k)
+
+      nil ->
+        s
+    end
+  end
+
+  # It cannot be opened again by its name, so it is read through the number itself. This
+  # also closes it.
+  defp keymap(nil, _), do: nil
+
+  defp keymap(fd, size) do
+    {:ok, file} = :prim_file.file_desc_to_ref(fd, [:read, :binary])
+
+    try do
+      {:ok, text} = :prim_file.pread(file, 0, size)
+      String.trim_trailing(text, <<0>>)
+    after
+      :prim_file.close(file)
+    end
+  end
+
   ## Setup
 
   defp setup(s) do
@@ -455,15 +536,20 @@ defmodule Slussen.WM do
     {s, alpha} = create(s, s.g["wp_alpha_modifier_v1"], :get_surface, [:new, surface])
 
     s =
-      if key == :desktop do
-        {s, _} =
-          create(s, s.g["wp_fractional_scale_manager_v1"], :get_fractional_scale, [:new, surface])
+      case key do
+        :desktop ->
+          fractional = s.g["wp_fractional_scale_manager_v1"]
+          {s, _} = create(s, fractional, :get_fractional_scale, [:new, surface])
+          s
 
-        s
-      else
+        # Takes its own clicks.
+        :box ->
+          s
+
         # Clicks go through to the desktop surface.
-        {s, region} = create(s, s.g["wl_compositor"], :create_region, [:new])
-        s |> req(surface, :set_input_region, [region]) |> req(region, :destroy)
+        _ ->
+          {s, region} = create(s, s.g["wl_compositor"], :create_region, [:new])
+          s |> req(surface, :set_input_region, [region]) |> req(region, :destroy)
       end
 
     put_in(s.ui[key], %{
@@ -634,6 +720,7 @@ defmodule Slussen.WM do
       {:window_interaction, [w]} -> tell(s, {:interact, s.ids[w]})
       {:op_delta, [dx, dy]} -> tell(s, {:op_delta, dx, dy})
       {:op_release, _} -> tell(s, :op_release)
+      {:shell_surface_interaction, [shell]} -> box_clicked(s, shell)
       _ -> s
     end
   end
@@ -651,6 +738,9 @@ defmodule Slussen.WM do
   end
 
   defp river(_, s), do: s
+
+  defp box_clicked(s, shell),
+    do: if(match?(%{shell: ^shell}, s.ui[:box]), do: tell(s, {:box, :focus}), else: s)
 
   defp request_event(s, id, name, args) do
     what =
@@ -699,6 +789,7 @@ defmodule Slussen.WM do
 
   defp manage(s) do
     s = %{s | view: view_of(s)}
+    s = if s.view[:box], do: s |> ensure_ui(:box) |> keyboard(), else: s
     now = now()
     s = s |> bindings() |> track(now)
 
@@ -719,30 +810,38 @@ defmodule Slussen.WM do
         else: s
 
     s = Enum.reduce(s.effects, %{s | effects: []}, &effect/2)
-    s = program(Map.get(s, :program), s.view[:program], s)
+    s = programs(s, s.view[:programs] || [])
     %{s | signature: signature(s)} |> remember() |> cursor_size() |> cursor()
   end
 
   # Run again each time there is a new answer. The code is from when it started.
-  defp program(_, nil, s), do: Map.put(s, :program, nil)
-
-  defp program(%{id: id, code: code} = now, %{id: id, answers: answers} = want, s) do
-    n = length(answers)
-    if n != now.answers, do: Slussen.Eyg.run(id, want.file, code, answers)
-    Map.put(s, :program, %{now | answers: n})
+  defp programs(s, wanted) do
+    {now, gone} = s |> Map.get(:programs, %{}) |> Map.split(for w <- wanted, do: w.id)
+    for {_, %{work: pid}} <- gone, pid, do: send(pid, :stop)
+    Map.put(s, :programs, Map.new(wanted, &{&1.id, program(now[&1.id], &1)}))
   end
 
-  defp program(_, %{id: id, file: file} = want, s) do
-    case File.read(Path.expand(file)) do
+  defp program(nil, %{id: id, file: file} = want) do
+    file = if match?({:own, _}, file), do: own(file), else: Path.expand(file)
+
+    case File.read(file) do
       {:ok, code} ->
-        program(%{id: id, code: code, answers: nil}, want, s)
+        program(%{code: code, file: file, answers: nil, work: nil}, want)
 
       {:error, reason} ->
         send(self(), {:program, id, {:say, "#{file}: #{:file.format_error(reason)}"}})
         send(self(), {:program, id, :done})
-        s
+        %{code: "", file: file, answers: length(want.answers), work: nil}
     end
   end
+
+  defp program(now, %{id: id, answers: answers}) do
+    n = length(answers)
+    if n != now.answers, do: Slussen.Eyg.run(id, now.file, now.code, answers)
+    %{now | answers: n}
+  end
+
+  defp own({:own, name}), do: Application.app_dir(:slussen, "priv/eyg/" <> name)
 
   defp effect({:spawn, command}, s) do
     spawn(fn -> launch(command) end)
@@ -763,15 +862,9 @@ defmodule Slussen.WM do
     s
   end
 
-  defp effect({:ask, id}, s) do
-    wm = self()
-    prompt = Map.get(s.config, :prompt) || Slussen.Config.defaults().prompt
-
-    Slussen.Ask.run(id, fn -> prompt(prompt) end, fn ->
-      {s.config.policy, GenServer.call(wm, :policy_state)}
-    end)
-
-    s
+  defp effect({:work, id, n, request}, s) do
+    pid = Slussen.Ask.run(id, n, request, s.config.policy, s.p)
+    if s[:programs][id], do: put_in(s.programs[id].work, pid), else: s
   end
 
   defp effect({:say, text}, s) do
@@ -797,18 +890,6 @@ defmodule Slussen.WM do
       env: clean_env(),
       cd: home()
     )
-  end
-
-  # `nil` if nothing was written.
-  defp prompt(command) do
-    case System.cmd("sh", ["-c", command], env: clean_env(), cd: home()) do
-      {_, status} when status in [126, 127] ->
-        {:error, "Cannot run `prompt` in the config: " <> command}
-
-      {out, _} ->
-        text = out |> String.trim() |> String.slice(0, 2000)
-        if text != "", do: {:ok, text}
-    end
   end
 
   # Programs should still start when it is missing.
@@ -937,8 +1018,14 @@ defmodule Slussen.WM do
     s = %{s | focus_sent: s.view.focus_seq}
 
     case s.windows[s.view.focus] do
-      nil -> req(s, s.seat.obj, :clear_focus)
-      w -> req(s, s.seat.obj, :focus_window, [w.obj])
+      _ when is_map_key(s.view, :box) and s.view.box != nil and s.view.box.focused ->
+        req(s, s.seat.obj, :focus_shell_surface, [s.ui.box.shell])
+
+      nil ->
+        req(s, s.seat.obj, :clear_focus)
+
+      w ->
+        req(s, s.seat.obj, :focus_window, [w.obj])
     end
   end
 
@@ -1280,7 +1367,9 @@ defmodule Slussen.WM do
     order =
       if s.view.desktop == :top,
         do: windows ++ [:ghost, :outline] ++ plan ++ small ++ [:desktop, :list],
-        else: [:desktop | windows] ++ [:ghost, :outline] ++ small ++ [:list]
+        else: [:desktop | windows] ++ [:ghost, :outline] ++ plan ++ small ++ [:list]
+
+    order = if s.ui[:box], do: order ++ [:box], else: order
 
     if order == s.order do
       s
@@ -1328,7 +1417,13 @@ defmodule Slussen.WM do
           end
       end
 
-    ui_list(s, now)
+    s = ui_list(s, now)
+
+    cond do
+      box = s.view[:box] -> s |> ensure_ui(:box) |> ui_text(:box, box, 1.0)
+      s.ui[:box] -> ui_hide(s, :box)
+      true -> s
+    end
   end
 
   defp previews(s), do: Map.get(s.view, :preview, [])

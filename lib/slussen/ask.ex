@@ -1,66 +1,63 @@
 defmodule Slussen.Ask do
   @moduledoc """
-  Super+I: say what to do with the windows, and a language model writes a program in EYG
-  that does it.
+  The effects `Model` and `Rehearse` of `Slussen.Eyg`. Super+I uses them, in
+  `priv/eyg/ask.eyg`: a language model writes a program that does what you say.
 
   The model never gets to do anything itself. Its program runs on a copy of the state of the
-  policy, with only `Desktop` and `Plan` from `Slussen.Eyg`. What comes out is a plan, which
-  `Slussen.Policy` shows and does nothing with until the user agrees. If the program does not
-  work the model is told why, and tries again.
+  policy, with only `Desktop` and `Plan`. What comes out is a plan, which is only shown.
 
-  The setting `prompt` is a command that asks the user for a line of text and prints it.
-  `model` says which model, behind an API like that of OpenAI:
+  `model` in the config says which model, behind an API like that of OpenAI:
 
       %{url: "http://127.0.0.1:1234/v1", name: "some-model",
         key: {:command, "pass show some-model"}, leave_out: ["org.keepassxc.KeePassXC"]}
 
   The key is text, or the first line that a command prints. The command runs each time.
 
-  Its instructions are in `priv/eyg/ask.md`. It is sent those, what the user wrote, and the
+  Its instructions are in `priv/eyg/ask.md`. It is sent those, the conversation, and the
   program, title and place of every window except those from programs in `leave_out`.
   """
 
   alias Slussen.Eyg
   require Logger
 
-  @tries 3
   @patience 185_000
 
   @doc """
-  Does all of that in a process of its own. The caller gets `{:ask, id, event}`, where the
-  event is `{:thinking, text}`, `{:plan, steps, code}`, `{:say, text}` and always at last `:done`.
-  `prompt` is a function that returns the text, and `state` one that returns the policy and
-  its state after that.
+  Does `{:model, turns}` or `{:rehearse, code}` in a process of its own, and sends the caller
+  `{:program, id, {:answer, n, answer}}`. Send the process `:stop` to give up.
   """
-  def run(id, prompt, state) do
+  def run(id, n, request, policy, p) do
     to = self()
-    tell = &send(to, {:ask, id, &1})
 
     spawn(fn ->
-      try do
-        with {:ok, model} <- model(),
-             {:ok, text} <- prompt.(),
-             tell.({:thinking, text}),
-             {:ok, model} <- with_key(model) do
-          {policy, p} = state.()
-
-          case program(text, policy, p, model) do
-            {:ok, steps, code} -> tell.({:plan, steps, code})
-            {:say, text} -> tell.({:say, text})
-            {:error, reason} -> tell.({:say, "That did not work: " <> reason})
-          end
-        else
-          {:error, reason} -> tell.({:say, reason})
-          nil -> :ok
+      answer =
+        try do
+          answer(request, policy, p)
+        rescue
+          e ->
+            Logger.error("ask: " <> Exception.format(:error, e, __STACKTRACE__))
+            {:error, "that did not work, see the log"}
         end
-      rescue
-        e ->
-          Logger.error("ask: " <> Exception.format(:error, e, __STACKTRACE__))
-          tell.({:say, "That did not work, see the log."})
-      after
-        tell.(:done)
-      end
+
+      send(to, {:program, id, {:answer, n, answer}})
     end)
+  end
+
+  defp answer({:model, turns}, policy, p) do
+    with {:ok, model} <- model(),
+         {:ok, model} <- with_key(model),
+         {:ok, answer} <- chat(turns, policy, p, model),
+         do: answer
+  end
+
+  defp answer({:rehearse, code}, policy, p) do
+    leave_out = with {:ok, model} <- model(), do: Map.take(model, [:leave_out]), else: (_ -> %{})
+
+    case rehearse(code, policy, p, leave_out) do
+      {:ok, steps} -> %{steps: steps, text: ""}
+      {:say, text} -> %{steps: [], text: text}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   # Read when it is needed, so that the key is not in the state of anything, which ends up in
@@ -87,39 +84,22 @@ defmodule Slussen.Ask do
 
   def with_key(model), do: {:ok, model}
 
-  @doc "A program that does what `text` says: `{:ok, steps, code}`, `{:say, text}` or an error."
-  def program(text, policy, p, model) do
-    desktop = desktop(policy, p, model)
+  @doc """
+  What the model says next, after turns such as `[{"User", "a grid"}]`: what it says about
+  its program, the program, and all of it.
+  """
+  def chat(turns, policy, p, model) do
+    desktop = JSON.encode!(Eyg.desktop(desktop(policy, p, model)))
+    instructions = File.read!(Application.app_dir(:slussen, "priv/eyg/ask.md"))
 
-    messages = [
-      %{role: :system, content: File.read!(Application.app_dir(:slussen, "priv/eyg/ask.md"))},
-      %{role: :user, content: "#{text}\n\nThe desktop now:\n#{JSON.encode!(Eyg.desktop(desktop))}"}
-    ]
+    turns =
+      for {who, text} <- turns,
+          do: %{role: if(who == "User", do: :user, else: :assistant), content: text}
 
-    attempt(messages, policy, p, model, @tries)
-  end
-
-  defp attempt(messages, policy, p, model, tries) do
-    with {:ok, answer} <- complete(messages, model) do
-      code = code(answer)
-
-      case rehearse(code, policy, p, model) do
-        {:ok, steps} ->
-          {:ok, steps, code}
-
-        {:say, text} ->
-          {:say, text}
-
-        {:error, reason} when tries > 1 ->
-          Logger.info("ask: trying again, since #{reason}")
-          again = "That did not work: #{reason}\nAnswer with the whole program, corrected."
-          more = [%{role: :assistant, content: answer}, %{role: :user, content: again}]
-          attempt(messages ++ more, policy, p, model, tries - 1)
-
-        error ->
-          error
-      end
-    end
+    # As it is now, which is not what the model was told before.
+    now = &%{&1 | content: "#{&1.content}\n\nThe desktop now:\n#{desktop}"}
+    messages = [%{role: :system, content: instructions} | List.update_at(turns, -1, now)]
+    with {:ok, answer} <- complete(messages, model), do: {:ok, parts(answer)}
   end
 
   @doc "What a program would do, without doing it."
@@ -159,10 +139,13 @@ defmodule Slussen.Ask do
     Map.update!(policy.desktop(p), :windows, &Enum.reject(&1, fn w -> w.app_id in left_out end))
   end
 
-  defp code(answer) do
-    case Regex.run(~r/```\w*\n(.*?)```/s, answer) do
-      [_, code] -> code
-      nil -> answer
+  defp parts(answer) do
+    case Regex.run(~r/^(.*?)```\w*\n(.*?)```/s, answer) do
+      [_, said, code] ->
+        %{said: said |> String.trim() |> String.slice(0, 500), code: code, answer: answer}
+
+      nil ->
+        %{said: "", code: answer, answer: answer}
     end
   end
 
@@ -177,7 +160,7 @@ defmodule Slussen.Ask do
     request = {to_charlist(url), key, ~c"application/json", body}
     options = [timeout: @patience, connect_timeout: 5_000, autoredirect: false] ++ ssl(url)
 
-    case :httpc.request(:post, request, options, body_format: :binary) do
+    case request(request, options) do
       {:ok, {{_, 200, _}, _, body}} ->
         case JSON.decode(body) do
           {:ok, %{"choices" => [%{"finish_reason" => "length"} | _]}} ->
@@ -196,6 +179,23 @@ defmodule Slussen.Ask do
       {:error, reason} ->
         Logger.error("ask: no answer from #{url}: #{inspect(reason)}")
         {:error, "no answer from the model at #{url}"}
+    end
+  end
+
+  # So that it can be stopped: some servers do one thing at a time, and would be busy.
+  defp request(request, options) do
+    {:ok, ref} = :httpc.request(:post, request, options, sync: false, body_format: :binary)
+
+    receive do
+      {:http, {^ref, {:error, reason}}} ->
+        {:error, reason}
+
+      {:http, {^ref, answer}} ->
+        {:ok, answer}
+
+      :stop ->
+        :httpc.cancel_request(ref)
+        exit(:normal)
     end
   end
 

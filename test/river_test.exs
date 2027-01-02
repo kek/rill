@@ -513,36 +513,91 @@ defmodule Slussen.RiverAskTest do
     }
     """
 
-    url = Slussen.Test.Model.start(["```eyg\n#{code}```"])
+    wide = String.replace(code, "width: 500", "width: 600")
+    answers = ["To the right.\n```eyg\n#{code}```", "Wider.\n```eyg\n#{wide}```"]
+    url = Slussen.Test.Model.start(answers)
 
     s =
       screen(
         config: """
-        %{model: %{url: "#{url}", name: "m", key: {:command, "printf k3; echo y"}}, prompt: "echo one to the right",
+        %{model: %{url: "#{url}", name: "m", key: {:command, "printf k3; echo y"}}, prompt: "not used any more",
           keys: %{"super+z" => :undo, "super+h" => :ask}}
         """
       )
 
     %{id: one} = spawn_window(s, "one")
     get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}])")
-    there = fn -> match?({700, 100, w, _} when w > 460, window(s, "one").rect) end
+    there = fn -> match?({700, 100, w, _} when w > 560, window(s, "one").rect) end
     wait(fn -> match?({50, 60, w, _} when w in 370..400, window(s, "one").rect) end)
 
+    box = fn -> get(s, "view().box") end
+    line = fn -> get(s, "{policy_state().box.before, policy_state().box.wait}") end
     chord(s, [:super, :h])
+
+    wait(fn ->
+      box.() && line.() == {"", :line} &&
+        get(s, "Map.get(:sys.get_state(Slussen.WM), :keyboard, %{})[:map] != nil")
+    end)
+
+    # In the corner, and it has the keyboard.
+    assert %{rect: {x, y, w, _}, focused: true} = box.()
+    assert (x + w) in 1250..1280 and y in 0..30
+
+    for keys <- [[:h], [:å], [:altgr, :two], [:altgr, :shift, :two], [:x], [:backspace]],
+        do: chord(s, keys)
+
+    wait(fn -> line.() == {"hå@~", :line} end)
+    # Held down.
+    key(s, :m, true)
+    wait(fn -> elem(line.(), 0) =~ "mmm" end)
+    key(s, :m, false)
+    chord(s, [:ctrl, :w])
+    for keys <- [[:h], [:å]], do: chord(s, keys)
+    wait(fn -> line.() == {"hå", :line} end)
+    chord(s, [:return])
+
     assert [%{rect: {700, 100, 500, 400}}] = wait(fn -> get(s, "view().preview") |> some() end)
-    assert_receive {:asked, headers, %{"messages" => [_, %{"content" => "one to the right" <> _}]}}
+    assert_receive {:asked, headers, %{"messages" => [_, %{"content" => "hå\n" <> _}]}}
     assert headers =~ "Bearer k3y"
     # The boxes are there, and the window has not moved.
-    ui = "Map.keys(:sys.get_state(Slussen.WM).ui) -- [:desktop, :ghost, :outline, :list, :shade]"
+    ui =
+      "Map.keys(:sys.get_state(Slussen.WM).ui) -- [:desktop, :ghost, :outline, :list, :shade, :box]"
+
     wait(fn -> Enum.sort(get(s, ui)) == [plan: one, plan_title: one] end)
     assert {50, 60, _, _} = window(s, "one").rect
+    # The box is above them.
+    order = get(s, ":sys.get_state(Slussen.WM).order")
+    assert [:box | below] = Enum.reverse(order)
+    assert {:plan, one} in below and {:plan_title, one} in below
+    wait(fn -> line.() == {"", :line} end)
+    assert ["> hå", "To the right.", :separator | _] = box.().items
+    if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "box")
+
+    # The window can be used meanwhile, and a click on the box gives it the keyboard again.
+    s |> move({100, 100}) |> click()
+    wait(fn -> box.().focused == false end)
+    chord(s, [:x])
+    s |> move({x + 50, y + 20}) |> click()
+    wait(fn -> box.().focused end)
+    assert line.() == {"", :line}
+
+    chord(s, [:z])
+    chord(s, [:return])
+    wait(fn -> match?([%{rect: {700, 100, 600, 400}}], get(s, "view().preview")) end)
+    assert_receive {:asked, _, %{"messages" => [_, first, model, second]}}
+    refute first["content"] =~ "desktop"
+    assert model["content"] =~ "To the right."
+    assert "z\n" <> _ = second["content"]
+    wait(fn -> line.() == {"", :line} end)
+
     chord(s, [:return])
     wait(there)
-    wait(fn -> get(s, ui) == [] end)
+    wait(fn -> get(s, ui) == [] and box.() == nil end)
+    code = wide
 
     assert {:ok, {:eyg, file}} = get(s, ~s|save("right")|)
     assert file == "#{s.dir}/right.eyg"
-    assert File.read!(file) == "// one to the right\n" <> code
+    assert File.read!(file) == "// hå\n// z\n" <> code
     assert {:error, "there is one" <> _} = get(s, ~s|save("right")|)
     assert {:error, _} = get(s, ~s|save("../x")|)
 

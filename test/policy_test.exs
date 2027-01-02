@@ -908,21 +908,21 @@ defmodule Slussen.PolicyTest do
     [r1, r2, r3] = for id <- 1..3, do: at(s, id)
     click = fn s, {x, y, _, _} -> go(s, {:desktop, :press, @left, {x + 5, y + 5}}) end
     ask = fn s, n, request -> go(s, {:program, s.programs, {:ask, n, request}}) end
-    assert Policy.view(s).program == nil
-    assert Policy.view(key(s, :swap)).program == nil
+    assert Policy.view(s).programs == []
+    assert Policy.view(key(s, :swap)).programs == []
 
     s = key(s, {:eyg, "swap.eyg"})
-    assert %{file: "swap.eyg", id: 1, answers: []} = Policy.view(s).program
+    assert [%{file: "swap.eyg", id: 1, answers: []}] = Policy.view(s).programs
     # A click before it has asked for anything is no answer.
-    assert click.(s, r1) |> Policy.view() |> Map.get(:program) == Policy.view(s).program
+    assert click.(s, r1) |> Policy.view() |> Map.get(:programs) == Policy.view(s).programs
 
     s = s |> ask.(1, {:pick_window, []}) |> click.(r1)
-    assert Policy.view(s).program.answers == [1]
+    assert hd(Policy.view(s).programs).answers == [1]
     # Neither is the same question again.
     assert ask.(s, 1, {:pick_window, []}).running == s.running
     s = s |> ask.(2, {:pick_window, [1]}) |> click.(r3)
     s = s |> ask.(3, {:rect, 1}) |> ask.(4, {:rect, 99})
-    assert Policy.view(s).program.answers == [1, 3, r1, nil]
+    assert hd(Policy.view(s).programs).answers == [1, 3, r1, nil]
 
     bad = ask.(s, 5, {:plan, [{:place, 1, r3}, {:place, 99, r1}]})
     assert {:error, "no such window" <> _} = List.last(bad.running.answers)
@@ -937,62 +937,117 @@ defmodule Slussen.PolicyTest do
     assert go(s, {:desktop, :release, @left, {210, 110}}).running.answers == [{10, 10, 200, 100}]
     assert go(s, {:program, 1, :done}).running == s.running
     given_up = key(s, :cancel)
-    assert Policy.view(given_up).program == nil
+    assert Policy.view(given_up).programs == []
     assert ask.(given_up, 1, {:plan, [{:place, 1, r3}]}) == given_up
     assert go(s, {:locked, true}).running == nil
     assert key(go(s, {:locked, true}), {:eyg, "x"}).running == nil
   end
 
-  test "a plan from a model is shown first" do
+  test "a program with a box: writing, a plan that is shown first, and the keyboard" do
     s = three()
     [r1, r2, r3] = for id <- 1..3, do: at(s, id)
-    assert {s, [{:ask, 1}]} = run(s, [{:key, :ask}])
-    # Once is enough while it is being written, and nothing is in the way.
-    assert {^s, []} = run(s, [{:key, :ask}])
-    assert %{keys: :normal, desktop: :bottom, list: nil, preview: []} = Policy.view(s)
-    s = go(s, {:ask, 1, {:thinking, "tidy up"}})
-    assert %{keys: :normal, list: %{items: ["Thinking: tidy up"]}} = Policy.view(s)
+    s = key(s, :ask)
+    assert %{keys: :normal, desktop: :bottom, preview: [], programs: [program]} = Policy.view(s)
+    assert %{id: id, file: {:own, "ask.eyg"}, answers: []} = program
+    assert %{focused: true, rect: {x, y, w, h}} = Policy.view(s).box
+    assert x + w <= 1000 and x > 500 and y in 30..50 and h > 0
+
+    ask = fn s, request ->
+      run(s, [{:program, id, {:ask, length(s.box.answers) + 1, request}}])
+    end
+
+    {s, []} = ask.(s, {:box, ["Hello"]})
+    {s, []} = ask.(s, {:line, ""})
+    assert s.box.answers == [:ok]
+    # Nothing to answer with yet.
+    assert go(s, {:box, :return}) == s
+    typed = Enum.reduce(["a", "b", " ", "å"], s, &go(&2, {:box, {:text, &1}}))
+    items = Policy.view(typed).box.items
+    assert ["Hello", :separator, "> ab å|", "Return: send" <> _] = items
+    sent = go(typed, {:box, :return})
+    assert sent.box.answers == [:ok, "ab å"]
+    assert go(sent, {:box, :up}).box.before == "ab å"
+
+    {busy, [{:work, ^id, 3, {:model, []}}]} = ask.(sent, {:model, []})
+    # One can go on writing, but not send.
+    busy = busy |> go({:box, {:text, "x"}}) |> go({:box, :return})
+    assert busy.box.before == "x"
+    assert go(busy, {:program, id, {:answer, 2, :late}}) == busy
+    answered = go(busy, {:program, id, {:answer, 3, :it}})
+    assert List.last(answered.box.answers) == :it
 
     steps = [{:place, 1, {300, 300, 400, 200}}, {:hide, 2}, {:focus, 1}]
-    shown = s |> go({:ask, 1, {:plan, steps, "code"}}) |> go({:ask, 1, :done})
-    view = Policy.view(shown)
-    assert %{keys: :modal, desktop: :top} = view
-    assert [%{id: 1, rect: {300, 300, 400, 200}, title: %{items: ["w1"]}}] = view.preview
-    assert ["Hide w2", "Focus w1", "Return" <> _] = view.list.items
-    # Nothing has moved.
+    {shown, []} = ask.(answered, {:preview, steps})
+    assert List.last(shown.box.answers) == ["Hide w2", "Focus w1"]
+    assert [%{id: 1, rect: {300, 300, 400, 200}}] = Policy.view(shown).preview
+    # Nothing has moved, and nothing is in the way.
     assert {at(shown, 1), at(shown, 2), at(shown, 3)} == {r1, r2, r3}
-    assert {shown.focus, shown.history} == {s.focus, s.history}
+    assert %{keys: :normal, desktop: :bottom} = Policy.view(shown)
+    {refused, []} = ask.(shown, {:preview, [{:hide, 99}]})
+    assert {:error, _} = List.last(refused.box.answers)
+    assert refused.box.steps == steps
+    {no, []} = ask.(shown, :sweep)
+    assert {:error, _} = List.last(no.box.answers)
 
-    for yes <- [{:key, :accept}, {:desktop, :press, @left, {9, 9}}] do
-      done = go(shown, yes)
-      assert {at(done, 1), done.windows[2].hidden, done.focus} == {{300, 300, 400, 200}, true, 1}
-      assert {done.proposal, done.agreed} == {nil, %{text: "tidy up", code: "code"}}
-      # One step for undo.
-      undone = key(done, :undo)
-      assert {at(undone, 1), undone.windows[2].hidden} == {r1, false}
-    end
+    # A window takes the keyboard, and the same key gives it back.
+    away = go(shown, {:interact, 2})
+    assert %{box: %{focused: false}, focus: 2} = Policy.view(away)
+    assert %{box: %{focused: true}, programs: [%{id: ^id}]} = Policy.view(key(away, :ask))
+    assert Policy.view(go(away, {:box, :focus})).box.focused
+    # Other things go on beside it.
+    swapping = key(away, :swap)
+    assert swapping.box == away.box and swapping.running != nil
 
-    for no <- [{:key, :cancel}, {:desktop, :press, @right, {9, 9}}, {:locked, true}] do
-      gone = go(shown, no)
-      assert {at(gone, 1), gone.proposal, gone.agreed} == {r1, nil, nil}
-      assert Policy.view(gone).preview == []
-    end
+    {planned, []} = ask.(shown, {:plan, steps})
+    {planned, []} = ask.(planned, {:keep, %{text: "t", code: "c"}})
+    done = go(planned, {:program, id, :done})
+    assert {at(done, 1), done.windows[2].hidden, done.focus} == {{300, 300, 400, 200}, true, 1}
+    assert {done.box, done.agreed} == {nil, %{text: "t", code: "c"}}
+    undone = key(done, :undo)
+    assert {at(undone, 1), undone.windows[2].hidden} == {r1, false}
 
-    # Another key does what it always does, and arrows nothing.
-    assert %{proposal: nil, windows: %{3 => %{mode: :maximized}}} = key(shown, :maximize)
-    assert key(shown, {:select, 1}) == shown
+    gone = go(shown, {:box, :escape})
+    assert {gone.box, at(gone, 1), gone.agreed} == {nil, r1, nil}
+    assert gone.focus_seq > shown.focus_seq
+    assert %{preview: [], programs: [], box: nil} = Policy.view(gone)
+    assert go(gone, {:box, {:text, "x"}}) == gone
 
-    # A window closes meanwhile.
-    assert {gone, [{:say, "Not possible" <> _}]} = run(shown, [{:closed, 1}, {:key, :accept}])
-    assert {gone.proposal, at(gone, 3)} == {nil, r3}
-    late = [{:closed, 1}, {:ask, 1, {:plan, steps, "code"}}]
-    assert {%{proposal: nil}, [{:say, _}]} = run(s, late)
+    locked = go(shown, {:locked, true})
+    assert %{box: nil, preview: [], keys: :locked} = Policy.view(locked)
+    assert Policy.view(go(locked, {:locked, false})).box.focused == false
+    assert key(go(three(), {:locked, true}), :ask).box == nil
+  end
 
-    # Asked again: the first answer comes too late. Or there is none.
-    assert {again, [{:ask, 2}]} = run(s, [{:key, :ask}])
-    assert go(again, {:ask, 1, {:plan, steps, "code"}}) == again
-    assert go(again, {:ask, 2, :done}).proposal == nil
-    assert {_, []} = run(go(s, {:locked, true}), [{:key, :ask}])
+  test "a program in EYG that opens a box after picking a window" do
+    s = key(three(), {:eyg, "x"})
+    id = s.programs
+    s = go(s, {:program, id, {:ask, 1, {:pick_window, []}}})
+    {x, y, _, _} = at(s, 3)
+    s = go(s, {:desktop, :press, @left, {x + 20, y + 20}})
+    assert s.running.answers == [3]
+    s = go(s, {:program, id, {:ask, 2, {:box, ["x"]}}})
+    assert {s.running, s.box.answers} == {nil, [3, :ok]}
+  end
+
+  test "writing in the box" do
+    alias Slussen.Box
+    type = fn box, inputs -> Enum.reduce(inputs, box, &Box.input(&2, &1)) end
+    box = type.(Box.new(nil, {0, 0}), [{:text, "one two  "}, :kill_word])
+    assert box.before == "one "
+    box = type.(box, [:left, :left, {:text, "ä"}, :right, :delete])
+    assert {box.before, box.after} == {"onäe", ""}
+    assert type.(box, [:home, :delete, :end, :backspace]).before == "nä"
+    assert type.(box, [:kill_line]).before == ""
+    assert type.(box, [:backspace, :backspace, :backspace, :backspace, :backspace]).before == ""
+
+    assert Box.wrap("one two three", 8) == ["one two", "three"]
+    assert Box.wrap("onetwothree four", 6) == ["onetwo", "three", "four"]
+    assert Box.wrap("a\nb", 6) == ["a", "b"]
+    # It does not grow above half of the screen.
+    m = %{char: 9, row: 24, border: 2, font: 18}
+    box = %{box | lines: for(i <- 1..99, do: "line #{i}")}
+    %{rect: {_, _, _, h}, items: items} = Box.view(box, true, {0, 0, 1000, 800}, m)
+    assert h <= 400 and "line 99" in items and "line 1" not in items
   end
 
   test "a plan that shows a hidden window" do

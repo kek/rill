@@ -18,8 +18,7 @@ defmodule Slussen.Config do
       # Milliseconds; 0 turns animations off.
       animation: 160,
       terminal: "foot",
-      # For Super+I, see `Slussen.Ask`: what asks for a line of text, and the model.
-      prompt: "fuzzel --dmenu --prompt-only 'Windows: '",
+      # The language model for Super+I, see `Slussen.Ask`.
       model: nil,
       # Which colors to use: `:light`, `:dark`, or `:auto` to follow the desktop.
       mode: :auto,

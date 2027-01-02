@@ -9,15 +9,16 @@ defmodule Slussen.Test.Screen do
   @keymap """
   xkb_keymap {
   xkb_keycodes { minimum = 8; maximum = 255;
-    <ESC> = 9; <TAB> = 23; <Q> = 24; <RTRN> = 36; <LFSH> = 50; <X> = 53; <M> = 58; <LALT> = 64; <LWIN> = 133; <H> = 43; <F> = 41; <Z> = 52; <R> = 27; <TLDE> = 49; <LCTL> = 37; <LEFT> = 113; <RGHT> = 114; <AE07> = 16; <AE11> = 20; };
+    <ESC> = 9; <TAB> = 23; <Q> = 24; <RTRN> = 36; <LFSH> = 50; <X> = 53; <M> = 58; <LALT> = 64; <LWIN> = 133; <H> = 43; <F> = 41; <Z> = 52; <R> = 27; <TLDE> = 49; <LCTL> = 37; <LEFT> = 113; <RGHT> = 114; <AE07> = 16; <AE11> = 20; <AE02> = 11; <AD11> = 34; <AD02> = 25; <RALT> = 108; <BKSP> = 22; };
   xkb_types { include "complete" };
   xkb_compatibility { include "complete" };
   xkb_symbols {
     key <ESC> { [ Escape ] }; key <TAB> { [ Tab, ISO_Left_Tab ] }; key <Q> { [ q, Q ] };
     key <RTRN> { [ Return ] }; key <LFSH> { [ Shift_L ] }; key <X> { [ x, X ] }; key <M> { [ m, M ] };
     key <H> { [ h, H ] }; key <TLDE> { [ grave ] }; key <R> { [ r, R ] }; key <Z> { [ z, Z ] }; key <LCTL> { [ Control_L ] }; key <LEFT> { [ Left ] }; key <RGHT> { [ Right ] }; key <AE07> { [ 7, slash ] }; key <AE11> { [ plus, question ] }; key <F> { [ f, F ] };
+    key <AE02> { [ 2, quotedbl, at, asciitilde ] }; key <AD11> { [ aring, Aring ] }; key <AD02> { [ w, W ] }; key <BKSP> { [ BackSpace ] }; key <RALT> { [ ISO_Level3_Shift ] };
     key <LALT> { [ Alt_L ] }; key <LWIN> { [ Super_L ] };
-    modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; modifier_map Mod1 { <LALT> }; modifier_map Mod4 { <LWIN> };
+    modifier_map Mod5 { <RALT> }; modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; modifier_map Mod1 { <LALT> }; modifier_map Mod4 { <LWIN> };
   };
   };
   """
@@ -41,9 +42,14 @@ defmodule Slussen.Test.Screen do
     right: 106,
     # As on a Swedish keyboard: / and ? with Shift.
     seven: 8,
-    plus: 12
+    plus: 12,
+    w: 17,
+    two: 3,
+    å: 26,
+    altgr: 100,
+    backspace: 14
   }
-  @mods %{ctrl: 4, shift: 1, alt: 8, super: 64}
+  @mods %{ctrl: 4, shift: 1, alt: 8, super: 64, altgr: 128}
 
   def start(dir, opts \\ []) do
     root = opts[:source] || File.cwd!()

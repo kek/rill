@@ -40,12 +40,14 @@ defmodule Slussen.AskTest do
   defp fenced(code), do: "Here it is:\n```eyg\n#{code}```\n"
   defp model(answers), do: %{url: Model.start(answers), name: "m", key: "k3y"}
 
-  test "a program from the model, and what is sent to it" do
+  test "what is sent to the model, and what comes back" do
     s = desk([{1, "foot"}, {2, "secrets"}, {3, "firefox"}])
-    model = model([fenced(@left)]) |> Map.put(:leave_out, ["firefox"])
+    model = model([fenced(@left), "```eyg\nx\n```"]) |> Map.put(:leave_out, ["firefox"])
+    assert {:ok, answer} = Ask.chat([{"User", "to the left"}], Policy, s, model)
+    assert answer == %{said: "Here it is:", code: @left, answer: fenced(@left)}
     # The newest that is not left out.
     steps = [{:place, 2, {4, 34, 400, 300}}, {:focus, 2}]
-    assert {:ok, ^steps, @left} = Ask.program("to the left", Policy, s, model)
+    assert Ask.rehearse(@left, Policy, s, model) == {:ok, steps}
 
     assert_receive {:asked, headers, %{"model" => "m", "messages" => [system, user]}}
     assert headers =~ "POST /v1/chat/completions"
@@ -55,50 +57,48 @@ defmodule Slussen.AskTest do
     assert user["content"] =~ "secrets"
     refute user["content"] =~ "firefox"
     refute user["content"] =~ "t3"
+
+    # The desktop only comes with the last turn.
+    turns = [{"User", "to the left"}, {"Model", answer.answer}, {"User", "wider"}]
+    assert {:ok, %{said: "", code: "x\n"}} = Ask.chat(turns, Policy, s, model)
+    assert_receive {:asked, _, %{"messages" => [_, one, two, three]}}
+    assert {one["content"], two["role"]} == {"to the left", "assistant"}
+    assert three["content"] =~ "secrets"
   end
 
-  test "it may try again, and is told why" do
+  test "what does not work" do
     s = desk([{1, "foot"}])
+    assert Ask.rehearse(@left, Policy, desk([])) == {:say, "No window is open."}
+    assert {:error, "it did not perform Plan" <> _} = Ask.rehearse(~s|""|, Policy, s)
+    # It does not get to wait for the user, or to use the model.
+    assert {:error, "type check" <> _} = Ask.rehearse("perform PickWindow([])", Policy, s)
+    assert {:error, "type check" <> _} = Ask.rehearse("perform Model([])", Policy, s)
     far = String.replace(@left, "x: border", "x: 5000")
-    model = model([fenced("perform Terminal({})"), fenced(far), fenced(@left)])
-
-    log = capture_log(fn -> assert {:ok, [_, _], @left} = Ask.program("x", Policy, s, model) end)
-    assert log =~ "Terminal"
-
-    assert_receive {:asked, _, %{"messages" => [_, _]}}
-    assert_receive {:asked, _, %{"messages" => [_, _, _, %{"content" => why}]}}
-    assert why =~ "missing row 'Terminal'"
-    assert_receive {:asked, _, %{"messages" => [_, _, _, _, _, %{"content" => why}]}}
+    assert {:error, why} = Ask.rehearse(far, Policy, s)
     assert why =~ "off the screen"
 
+    say = &Ask.chat([{"User", "x"}], Policy, s, &1)
+    assert {:error, "the model's server answered 429: Busy"} = say.(model([{429, "Busy"}]))
+    assert {:error, "the model's answer was too long" <> _} = say.(model([:cut_off]))
+
     capture_log(fn ->
-      bad = List.duplicate(fenced("let"), 3)
-      assert {:error, "parse" <> _} = Ask.program("x", Policy, s, model(bad))
+      assert {:error, "no answer" <> _} = say.(%{url: "http://127.0.0.1:1/v1", name: "m"})
     end)
   end
 
-  test "nothing to do, and no model" do
-    assert Ask.program("x", Policy, desk([]), model([@left])) == {:say, "No window is open."}
-    s = desk([{1, "foot"}])
-    assert {:error, "it did not perform Plan" <> _} = Ask.rehearse(~s|""|, Policy, s)
-    # It does not get to wait for the user.
-    assert {:error, "type check" <> _} = Ask.rehearse("perform PickWindow([])", Policy, s)
-
-    assert {:error, "the model's server answered 429: Busy"} =
-             Ask.program("x", Policy, s, model([{429, "Busy"}]))
-
-    capture_log(fn ->
-      nowhere = %{url: "http://127.0.0.1:1/v1", name: "m"}
-      assert {:error, "no answer" <> _} = Ask.program("x", Policy, s, nowhere)
-    end)
+  test "giving up closes the connection, so that the server is free again" do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+    model = %{url: "http://127.0.0.1:#{port}/v1", name: "m"}
+    pid = spawn(fn -> Ask.chat([{"User", "x"}], Policy, desk([]), model) end)
+    {:ok, c} = :gen_tcp.accept(l, 5_000)
+    {:ok, _} = :gen_tcp.recv(c, 0, 5_000)
+    send(pid, :stop)
+    closed = fn closed -> with {:ok, _} <- :gen_tcp.recv(c, 0, 5_000), do: closed.(closed) end
+    assert closed.(closed) == {:error, :closed}
   end
 
-  test "an answer that was cut off, and the key from a command" do
-    s = desk([{1, "foot"}])
-
-    assert {:error, "the model's answer was too long" <> _} =
-             Ask.program("x", Policy, s, model([:cut_off]))
-
+  test "the key from a command" do
     key = &Ask.with_key(%{key: &1})
     assert key.({:command, "echo k3y; echo more"}) == {:ok, %{key: "k3y"}}
     assert {:error, "No key" <> _} = key.({:command, "false"})

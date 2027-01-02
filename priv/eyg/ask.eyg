@@ -1,0 +1,91 @@
+// Super+I: a box where you say what to do with the windows, and go on until it is right.
+let or = (result, instead) -> { match result { Ok(value) -> { value } Error(_) -> { instead } } }
+let reverse = (list) -> { !list_fold(list, [], (item, done) -> { [item, ..done] }) }
+let join = (first, second) -> { !list_fold(reverse(first), second, (item, done) -> { [item, ..done] }) }
+let add = (list, item) -> { join(list, [item]) }
+let words = (first, second) -> {
+  match !equal(first, "") { True(_) -> { second } False(_) -> { first } }
+}
+
+// The model answers until its program works, three times at the most.
+let think = !fix((think, {turns, tries}) -> {
+  match perform Model(turns) {
+    Error(reason) -> { Error(reason) }
+    Ok({said, code, answer}) -> {
+      let turns = add(turns, Model(answer))
+      match perform Rehearse(code) {
+        Ok({steps, text}) -> { Ok({turns: turns, steps: steps, code: code, said: words(text, said)}) }
+        Error(reason) -> {
+          match !int_compare(tries, 1) {
+            Gt(_) -> {
+              let why = !string_append("That did not work: ", reason)
+              let again = !string_append(why, "\nAnswer with the whole program, corrected.")
+              think({turns: add(turns, User(again)), tries: !int_subtract(tries, 1)})
+            }
+            | (_) -> { Error(!string_append("That did not work: ", reason)) }
+          }
+        }
+      }
+    }
+  }
+})
+
+// `plan` is what Return agrees to, and has no steps when there is nothing.
+let nothing = {steps: [], code: "", text: ""}
+let chat = !fix((chat, {lines, turns, asked, plan}) -> {
+  let _ = perform Box(lines)
+  let hint = match !list_pop(plan.steps) { Ok(_) -> { "do it" } Error(_) -> { "" } }
+  let text = or(perform Line(hint), "")
+  match !equal(text, "") {
+    True(_) -> {
+      match !list_pop(plan.steps) {
+        Error(_) -> { chat({lines: lines, turns: turns, asked: asked, plan: plan}) }
+        Ok(_) -> {
+          match perform Plan(plan.steps) {
+            Ok(_) -> {
+              let _ = perform Keep({text: plan.text, code: plan.code})
+              ""
+            }
+            Error(reason) -> {
+              let _ = perform Preview([])
+              let why = !string_append("Not possible any more: ", reason)
+              chat({lines: add(lines, why), turns: turns, asked: asked, plan: nothing})
+            }
+          }
+        }
+      }
+    }
+    False(_) -> {
+      let lines = add(lines, !string_append("> ", text))
+      let asked = match !equal(asked, "") {
+        True(_) -> { text }
+        False(_) -> { !string_append(asked, !string_append("\n", text)) }
+      }
+      let turns = add(turns, User(text))
+      let _ = perform Box(add(lines, "Thinking…"))
+      match think({turns: turns, tries: 3}) {
+        Error(reason) -> { chat({lines: add(lines, reason), turns: turns, asked: asked, plan: plan}) }
+        Ok({turns, steps, code, said}) -> {
+          let lines = match !equal(said, "") { True(_) -> { lines } False(_) -> { add(lines, said) } }
+          match !list_pop(steps) {
+            // Only an answer. The last plan is still there.
+            Error(_) -> { chat({lines: lines, turns: turns, asked: asked, plan: plan}) }
+            Ok(_) -> {
+              match perform Preview(steps) {
+                Ok(notes) -> {
+                  let plan = {steps: steps, code: code, text: asked}
+                  chat({lines: join(lines, notes), turns: turns, asked: asked, plan: plan})
+                }
+                Error(reason) -> {
+                  chat({lines: add(lines, reason), turns: turns, asked: asked, plan: plan})
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+})
+
+chat({lines: [], turns: [], asked: "", plan: nothing})

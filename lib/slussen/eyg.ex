@@ -11,11 +11,27 @@ defmodule Slussen.Eyg do
   | `Desktop` | `{}` | `{windows, monitors, border}`, as in `priv/eyg/ask.md` |
   | `Plan` | steps, see below | `{}` when all of it could be done, else nothing is |
 
+  These are for a program with a box of its own in the upper right corner of the screen, such as
+  `priv/eyg/ask.eyg`. The box opens with the first of them, and closes when the program ends.
+  Escape there ends the program. Other windows can be used meanwhile.
+
+  | Effect | Argument | Answer |
+  |---|---|---|
+  | `Box` | lines of text, which replace those in the box | `{}` at once |
+  | `Line` | what Return does on an empty line, or `""` | what the user wrote |
+  | `Preview` | steps, as for `Plan`; none to take it away | what does not show as a place, as lines. Nothing moves |
+  | `Model` | `[User(text), Model(text), …]` | `{said, code, answer}` from the model in the config, which is also told about the desktop |
+  | `Rehearse` | a program | `{steps, text}`: what it would do, and how it ended |
+  | `Keep` | `{text, code}` | `{}`; what `slussenctl 'save("name")'` saves |
+
+  A program with a box cannot use `PickWindow` and `Sweep` after the box has opened.
+
   The steps of a plan are `Place({window, rect})`, `Focus(window)`, `Hide(window)` and
   `Show(window)`. A window is a number, and a rectangle is `{x, y, width, height}`. The answers come as
   `Ok(answer)` or `Error(reason)`. There are no other effects: a program that uses one is
-  refused before it runs, so what is in the file can only arrange windows: not close them, start
-  programs, or read what is in a window other than its title.
+  refused before it runs, so what is in the file cannot close windows, start programs, or read
+  what is in a window other than its title. With `Model` it can send what it knows to the
+  model in the config.
 
   A program ends with text, which is shown if it is not empty.
 
@@ -114,7 +130,17 @@ defmodule Slussen.Eyg do
       "Sweep" => effect(record([]), rect),
       "Rect" => effect(integer(), rect),
       "Desktop" => effect(record([]), desktop),
-      "Plan" => effect(list(step), record([]))
+      "Plan" => effect(list(step), record([])),
+      "Box" => effect(list(string()), record([])),
+      "Line" => effect(string(), string()),
+      "Preview" => effect(list(step), list(string())),
+      "Model" =>
+        effect(
+          list(union(User: string(), Model: string())),
+          record(said: string(), code: string(), answer: string())
+        ),
+      "Rehearse" => effect(string(), record(steps: list(step), text: string())),
+      "Keep" => effect(record(text: string(), code: string()), record([]))
     }
   end
 
@@ -124,6 +150,15 @@ defmodule Slussen.Eyg do
 
   defp request("Desktop", _), do: :desktop
   defp request("Plan", steps), do: {:plan, Enum.map(steps, &step/1)}
+  defp request("Box", lines), do: {:box, lines}
+  defp request("Line", hint), do: {:line, hint}
+  defp request("Preview", steps), do: {:preview, Enum.map(steps, &step/1)}
+
+  defp request("Model", turns),
+    do: {:model, for(%{"tag" => who, "value" => text} <- turns, do: {who, text})}
+
+  defp request("Rehearse", code), do: {:rehearse, code}
+  defp request("Keep", %{"text" => text, "code" => code}), do: {:keep, %{text: text, code: code}}
 
   defp step(%{"tag" => "Place", "value" => %{"window" => id, "rect" => r}}),
     do: {:place, id, {r["x"], r["y"], r["width"], r["height"]}}
@@ -133,12 +168,23 @@ defmodule Slussen.Eyg do
   defp step(%{"tag" => "Show", "value" => id}), do: {:show, id}
 
   defp answer(_, {:error, reason}), do: {:error, String.slice(reason, 0, 500)}
-  defp answer("Plan", :ok), do: {:ok, %{}}
+  defp answer(effect, :ok) when effect in ["Plan", "Box", "Keep"], do: {:ok, %{}}
+  defp answer(effect, value) when effect in ["Line", "Preview", "Model"], do: {:ok, value}
+
+  defp answer("Rehearse", %{steps: steps, text: text}),
+    do: {:ok, %{steps: Enum.map(steps, &tagged/1), text: text}}
+
   defp answer("PickWindow", id), do: {:ok, id}
   defp answer("Sweep", nil), do: {:error, "too small"}
   defp answer("Rect", nil), do: {:error, "no such window"}
   defp answer("Desktop", desktop), do: {:ok, desktop(desktop)}
   defp answer(_, rect), do: {:ok, rect(rect)}
+
+  defp tagged({:place, id, rect}), do: tag("Place", %{window: id, rect: rect(rect)})
+  defp tagged({:focus, id}), do: tag("Focus", id)
+  defp tagged({:hide, id}), do: tag("Hide", id)
+  defp tagged({:show, id}), do: tag("Show", id)
+  defp tag(name, value), do: %{"tag" => name, "value" => value}
 
   @doc "What `Slussen.Policy.desktop/1` says, as a program sees it."
   def desktop(desktop) do

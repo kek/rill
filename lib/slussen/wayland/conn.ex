@@ -74,10 +74,19 @@ defmodule Slussen.Wayland.Conn do
   `{:"$socket", sock, :select, _}` message when there is more.
   """
   def read(c, events \\ []) do
-    case :socket.recv(c.sock, 0, :nowait) do
-      {:ok, data} ->
-        {new, c} = parse(%{c | buf: c.buf <> data}, [])
-        read(c, events ++ new)
+    case :socket.recvmsg(c.sock, 0, 256, [], :nowait) do
+      {:ok, %{iov: iov, ctrl: ctrl}} ->
+        data = IO.iodata_to_binary(iov)
+
+        if data == "" do
+          {events ++ [{:closed, :closed}], c}
+        else
+          fds = for %{type: :rights, data: fds} <- ctrl, <<fd::native-32 <- fds>>, do: fd
+          # Not in the struct, which may be from before there were any.
+          c = Map.update(c, :fds, fds, &(&1 ++ fds))
+          {new, c} = parse(%{c | buf: c.buf <> data}, [])
+          read(c, events ++ new)
+        end
 
       {:select, _} ->
         {events, c}
@@ -171,9 +180,10 @@ defmodule Slussen.Wayland.Conn do
         c = %{c | objects: Map.put(c.objects, v, {interface, version})}
         decode(sig, r, version, c, [v | acc])
 
-      # We never ask for anything that sends one; the kernel closes it.
+      # It stays open, since Erlang has no way to close it. Only keymaps come this way.
       {:fd, r} ->
-        decode(sig, r, version, c, [nil | acc])
+        {fd, fds} = List.pop_at(Map.get(c, :fds, []), 0)
+        decode(sig, r, version, Map.put(c, :fds, fds), [fd | acc])
 
       {t, <<0::32, r::binary>>} when t in [:string, :array] ->
         decode(sig, r, version, c, [if(t == :string, do: nil, else: "") | acc])

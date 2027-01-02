@@ -169,11 +169,15 @@ running as you can use it to run code, as it could in other ways already.
 
 ## Saying what to do
 
-Super+I asks what to do with the windows, such as "put the browser on the left and stack the
-terminals to its right". A language model writes a small program in
-[EYG](#programs-in-eyg) for it, and slussen shows where the windows would go. Nothing moves
-until you press Return or click; Escape, or the right button, leaves everything as it is.
-Super+Z takes it back afterwards.
+Super+I opens a box in the upper right corner, where you write what to do with the windows, such as "put
+the browser on the left and stack the terminals to its right". A language model writes a small
+program in [EYG](#programs-in-eyg) for it, and slussen shows where the windows would go.
+
+- Return, with nothing written, does it. Super+Z takes it back afterwards.
+- Or write what to change, such as "a bit wider", and go on until it is right.
+- Escape closes the box, and nothing has moved.
+
+The other windows can be used meanwhile. A click on the box, or Super+I, goes back to it.
 
 It needs a model with an API like that of OpenAI, local or not, in the config:
 
@@ -189,9 +193,6 @@ It needs a model with an API like that of OpenAI, local or not, in the config:
 **The model is sent the titles, programs and places of all your windows** except those in
 `leave_out`, also of hidden ones. It cannot do anything itself: its program runs on a copy of
 the desktop, and can only place, focus, hide and show windows.
-
-The question is asked by [fuzzel](https://codeberg.org/dnkl/fuzzel), or by any other command
-in `prompt` that prints a line.
 
 To keep a program that did the right thing, save it under a name, and put what that prints
 on a key. From then on it runs at once, without a model:
@@ -249,10 +250,15 @@ Give it a key in the config:
 
     "super+s" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
 
-The file is read each time it starts. A program can use `PickWindow`, `Sweep`, `Rect`, `Desktop` and `Plan`,
-which are described in `Slussen.Eyg`. One that asks for anything else is refused before
-it runs, so it can arrange windows and nothing more. What is wrong with it is shown as a
-notification.
+The file is read each time it starts. The effects are described in `Slussen.Eyg`. `PickWindow`,
+`Sweep`, `Rect`, `Desktop` and `Plan` arrange windows. `Box`, `Line`, `Preview`, `Model`,
+`Rehearse` and `Keep` are for a program with a box of its own, as that of Super+I, which is in
+`priv/eyg/ask.eyg`. With `Model` a program can send what it knows, such as titles, to the
+model in the config.
+
+One that asks for anything else is refused before it runs: it cannot close windows, start
+programs or read files. A program that a model has written gets only `Desktop` and `Plan`.
+What is wrong with a program is shown as a notification.
 
 `Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
 descriptors included. Requests and events are generated from the XML files in
