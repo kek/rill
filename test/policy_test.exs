@@ -950,7 +950,7 @@ defmodule Slussen.PolicyTest do
     assert %{keys: :normal, desktop: :bottom, preview: [], programs: [program]} = Policy.view(s)
     assert %{id: id, file: {:own, "ask.eyg"}, answers: []} = program
     assert %{focused: true, rect: {x, y, w, h}} = Policy.view(s).box
-    assert x + w <= 1000 and x > 500 and y in 30..50 and h > 0
+    assert x in 0..20 and w < 500 and y in 30..50 and h > 0
 
     ask = fn s, request ->
       run(s, [{:program, id, {:ask, length(s.box.answers) + 1, request}}])

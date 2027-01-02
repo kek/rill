@@ -169,7 +169,7 @@ running as you can use it to run code, as it could in other ways already.
 
 ## Saying what to do
 
-Super+I opens a box in the upper right corner, where you write what to do with the windows, such as "put
+Super+I opens a box in the upper left corner, where you write what to do with the windows, such as "put
 the browser on the left and stack the terminals to its right". A language model writes a small
 program in [EYG](#programs-in-eyg) for it, and slussen shows where the windows would go.
 

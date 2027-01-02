@@ -540,8 +540,8 @@ defmodule Slussen.RiverAskTest do
     end)
 
     # In the corner, and it has the keyboard.
-    assert %{rect: {x, y, w, _}, focused: true} = box.()
-    assert (x + w) in 1250..1280 and y in 0..30
+    assert %{rect: {x, y, _, _}, focused: true} = box.()
+    assert x in 0..30 and y in 0..30
 
     for keys <- [[:h], [:å], [:altgr, :two], [:altgr, :shift, :two], [:x], [:backspace]],
         do: chord(s, keys)
@@ -574,7 +574,7 @@ defmodule Slussen.RiverAskTest do
     if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "box")
 
     # The window can be used meanwhile, and a click on the box gives it the keyboard again.
-    s |> move({100, 100}) |> click()
+    s |> move({100, 300}) |> click()
     wait(fn -> box.().focused == false end)
     chord(s, [:x])
     s |> move({x + 50, y + 20}) |> click()

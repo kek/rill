@@ -1,6 +1,6 @@
 defmodule Slussen.Box do
   @moduledoc """
-  The box in the upper right corner that a program in EYG can have, see `Slussen.Eyg`: what it says,
+  The box in the upper left corner, away from notifications, that a program in EYG can have, see `Slussen.Eyg`: what it says,
   and a line to write on. Pure; `Slussen.Policy` has it in its state.
   """
 
@@ -96,7 +96,7 @@ defmodule Slussen.Box do
     items = said ++ if(said == [], do: [], else: [:separator]) ++ line ++ foot
 
     height = length(items) * m.row + 2 * m.border
-    rect = {ox + ow - width - gap, oy + gap, width, height}
+    rect = {ox + gap, oy + gap, width, height}
     %{kind: :box, items: items, hover: nil, rect: rect, focused: focused?}
   end
 

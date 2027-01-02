@@ -11,7 +11,7 @@ defmodule Slussen.Eyg do
   | `Desktop` | `{}` | `{windows, monitors, border}`, as in `priv/eyg/ask.md` |
   | `Plan` | steps, see below | `{}` when all of it could be done, else nothing is |
 
-  These are for a program with a box of its own in the upper right corner of the screen, such as
+  These are for a program with a box of its own in the upper left corner of the screen, such as
   `priv/eyg/ask.eyg`. The box opens with the first of them, and closes when the program ends.
   Escape there ends the program. Other windows can be used meanwhile.
 
