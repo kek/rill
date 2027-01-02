@@ -626,9 +626,46 @@ defmodule Slussen.RiverAskTest do
     chord(s, [:esc])
     wait(fn -> box.() == nil end)
 
+    # Save and Tell.
+    chord(s, [:super, :s])
+    wait(fn -> File.exists?("#{s.dir}/ha-z.eyg") end)
+    get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}])")
+    wait(fn -> not there.() end)
+    File.write!("#{s.dir}/hide.eyg", "// zebra\n\n\"\"")
+    File.touch!("#{s.dir}/hide.eyg", 1)
+    listed = fn rows -> fn -> box.() && Enum.slice(box.().items, 2, length(rows)) == rows end end
+    chord(s, [:super, :t])
+    wait(listed.(["hå, z", "zebra"]))
+    # Write to find, and delete.
+    chord(s, [:z])
+    wait(fn -> "> z|" in box.().items end)
+    if System.get_env("SLUSSEN_TEST_KEEP"), do: shot(s, "tell")
+    wait(listed.(["hå, z", "zebra"]))
+    chord(s, [:down])
+    wait(fn -> box.().hover == 3 end)
+    chord(s, [:delete])
+    wait(fn -> box.() && "It is in the trash now." in box.().items end)
+    assert File.exists?("#{s.dir}/data/Trash/files/hide.eyg")
+    refute File.exists?("#{s.dir}/hide.eyg")
+    wait(listed.(["hå, z", :separator]))
+    chord(s, [:return])
+    wait(there)
+    wait(fn -> box.() == nil end)
+
+    # And with a click.
+    get(s, "plan([{:place, #{one}, {50, 60, 400, 300}}])")
+    wait(fn -> not there.() end)
+    chord(s, [:super, :t])
+    wait(listed.(["hå, z"]))
+    {x, y, _, _} = box.().rect
+    s |> move({x + 50, y + 2 + 2 * 24 + 10}) |> click()
+    wait(there)
+    wait(fn -> box.() == nil end)
+    File.rm!("#{s.dir}/ha-z.eyg")
+
     assert {:ok, {:eyg, file}} = get(s, ~s|save("right")|)
     assert file == "#{s.dir}/right.eyg"
-    assert File.read!(file) == "// hå\n// z\n" <> code
+    assert File.read!(file) == "// hå\n// z\n" <> "\n" <> code
     assert {:error, "there is one" <> _} = get(s, ~s|save("right")|)
     assert {:error, _} = get(s, ~s|save("../x")|)
 

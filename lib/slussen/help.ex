@@ -34,30 +34,27 @@ defmodule Slussen.Help do
         {{rank, names[key] || text}, key}
       end
 
-    keys =
-      keys
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.sort()
-      |> Enum.map(fn {{_, text}, keys} -> {join(keys), text} end)
-
-    mouse =
-      for {button, action} <- Enum.sort(config.pointer) do
+    drags =
+      for {button, action} <- config.pointer do
         {mods, [button]} = button |> String.split("+") |> Enum.split(-1)
-        {Enum.map_join(mods, &(pretty(&1) <> "+")) <> button <> "-drag", elem(describe(action), 1)}
+        {describe(action), Enum.map_join(mods, &(pretty(&1) <> "+")) <> button <> "-drag"}
       end
 
     mouse =
-      mouse ++
-        [{"Drag a border", "Resize; right button moves"}, {"Right-click desktop", "Window menu"}]
+      [
+        {{24, "Resize; right button moves"}, "Drag a border"},
+        {describe(:menu), "Right-click desktop"}
+        | drags
+      ]
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    # What a key does too goes on the row of the key.
-    {same, mouse} = Enum.split_with(mouse, fn {_, text} -> List.keymember?(keys, text, 1) end)
-
-    keys =
-      for {key, text} <- keys,
-          do: {Enum.join([key | for({how, ^text} <- same, do: how)], ", "), text}
-
-    keys ++ mouse
+    # What both a key and the mouse do is on one row.
+    keys
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {what, keys} -> {what, [join(keys)]} end)
+    |> Map.merge(mouse, fn _, keys, mouse -> keys ++ Enum.sort(mouse) end)
+    |> Enum.sort_by(fn {{rank, text}, _} -> {rank, String.downcase(text), text} end)
+    |> Enum.map(fn {{_, text}, how} -> {Enum.join(how, ", "), text} end)
   end
 
   defp join(keys) do
@@ -91,40 +88,45 @@ defmodule Slussen.Help do
   defp pretty("minus"), do: "-"
   defp pretty(key), do: key |> String.replace("_", " ") |> String.capitalize()
 
-  # The number is where it goes in the list.
+  # The number is where it goes in the list. First what one can ask for,
   defp describe({:locked, action}), do: describe(action)
   defp describe(:help), do: {0, "This list"}
-  defp describe(:terminal), do: {1, "Terminal"}
-  defp describe({:find, text}), do: {2, "Go to #{text}"}
-  defp describe({:find, text, _}), do: {2, "Go to #{text}, or start it"}
-  defp describe({:cycle, step}) when step > 0, do: {3, "Next recent window"}
-  defp describe({:cycle, _}), do: {4, "Previous recent window"}
-  defp describe({:cycle_app, step}) when step > 0, do: {3, "Next window of the same program"}
-  defp describe({:cycle_app, _}), do: {4, "Previous window of the same program"}
-  defp describe({:focus, _}), do: {5, "Focus the window that way"}
-  defp describe(:overview), do: {4, "All windows at once"}
-  defp describe({:pick_with, _}), do: {4, "Pick a window"}
-  defp describe(:close), do: {6, "Close"}
-  defp describe(:fullscreen), do: {7, "Fullscreen, and back"}
-  defp describe(:maximize), do: {8, "Maximize, and back"}
-  defp describe({:snap, _}), do: {9, "Snap to a half or quarter"}
-  defp describe({:to_output, _}), do: {10, "To another monitor"}
-  defp describe(:move_mode), do: {10, "Move: arrows or pointer, Return"}
-  defp describe(:resize_mode), do: {10, "Resize: arrows, Shift+arrows or pointer, Return"}
-  defp describe(:new), do: {1, "New window: sweep out its place"}
-  defp describe(:swap), do: {10, "Swap two windows: click on them"}
+  defp describe(:ask), do: {1, "Ask: say what to do with the windows"}
+  defp describe(:save), do: {2, "Save what Ask did last"}
+  defp describe(:tell), do: {3, "Tell: do something that is saved"}
+  # then going to a window,
+  defp describe({:cycle, step}) when step > 0, do: {10, "Next recent window"}
+  defp describe({:cycle, _}), do: {11, "Previous recent window"}
+  defp describe({:cycle_app, step}) when step > 0, do: {12, "Next window of the same program"}
+  defp describe({:cycle_app, _}), do: {13, "Previous window of the same program"}
+  defp describe({:focus, _}), do: {14, "Focus the window that way"}
+  defp describe(:overview), do: {15, "All windows at once"}
+  defp describe({:pick_with, _}), do: {16, "Pick a window"}
+  # doing something with one,
+  defp describe(:move_mode), do: {20, "Move: arrows or pointer, Return"}
+  defp describe(:move), do: {21, "Move"}
+  defp describe(:resize_mode), do: {22, "Resize: arrows, Shift+arrows or pointer, Return"}
+  defp describe(:resize), do: {23, "Resize"}
+  defp describe({:snap, _}), do: {25, "Snap to a half or quarter"}
+  defp describe(:maximize), do: {26, "Maximize, and back"}
+  defp describe(:fullscreen), do: {27, "Fullscreen, and back"}
+  defp describe({:to_output, _}), do: {28, "To another monitor"}
+  defp describe(:swap), do: {29, "Swap two windows: click on them"}
 
   defp describe({:eyg, file}),
-    do: {10, file |> Path.basename(".eyg") |> String.replace("_", " ") |> String.capitalize()}
+    do: {30, file |> Path.basename(".eyg") |> String.replace("_", " ") |> String.capitalize()}
 
-  defp describe(:ask), do: {1, "Ask: say what to do with the windows"}
-  defp describe(:hide), do: {11, "Hide"}
-  defp describe(:unhide), do: {12, "Bring back"}
-  defp describe(:undo), do: {13, "Undo a move, resize or hide"}
-  defp describe(:menu), do: {14, "Window menu"}
-  defp describe({:spawn, command}), do: {15, String.slice(command, 0, 40)}
-  defp describe(:exit), do: {17, "Log out"}
-  defp describe(:move), do: {16, "Move"}
-  defp describe(:resize), do: {16, "Resize"}
-  defp describe(other), do: {16, other |> inspect() |> String.slice(0, 40)}
+  defp describe(:hide), do: {31, "Hide"}
+  defp describe(:unhide), do: {32, "Bring back"}
+  defp describe(:close), do: {33, "Close"}
+  defp describe(:undo), do: {34, "Undo a move, resize or hide"}
+  defp describe(:menu), do: {35, "Window menu"}
+  # and programs, by name.
+  defp describe(:terminal), do: {40, "Terminal"}
+  defp describe(:new), do: {41, "New window: sweep out its place"}
+  defp describe({:find, text}), do: {42, "Go to #{text}"}
+  defp describe({:find, text, _}), do: {42, "Go to #{text}, or start it"}
+  defp describe({:spawn, command}), do: {42, String.slice(command, 0, 40)}
+  defp describe(:exit), do: {60, "Log out"}
+  defp describe(other), do: {50, other |> inspect() |> String.slice(0, 40)}
 end

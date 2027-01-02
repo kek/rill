@@ -194,6 +194,124 @@ defmodule Slussen.PolicyTest do
     assert s.windows[1].mode == :normal and w == 200 and 520 >= x and 520 <= x + w
   end
 
+  test "Save" do
+    s = desk()
+    assert {^s, [{:say, _}]} = Policy.action(s, :save)
+    program = %{text: "left", code: "x"}
+    assert {_, [{:save, ^program}]} = Policy.action(%{s | agreed: program}, :save)
+    locked = go(s, {:locked, true})
+    for a <- [:save, :tell], do: assert({^locked, []} = Policy.action(locked, a))
+  end
+
+  test "Tell: a list to find in, choose from and delete in" do
+    ask = fn s, request ->
+      {:eyg, _, id} = s.box.program
+      run(s, [{:program, id, {:ask, length(s.box.answers) + 1, request}}])
+    end
+
+    saved =
+      for {n, t} <- [a: "Browser left", b: "Terminals", c: "Left half"],
+          do: %{name: "#{n}", text: t}
+
+    choose = {:choose, %{items: saved, choose: "do it", delete: "to the trash"}}
+
+    s = key(three(), :tell)
+    assert {:eyg, {:own, "tell.eyg"}, id} = s.box.program
+    assert {s, [{:work, ^id, 1, {:saved, nil}}]} = ask.(s, {:saved, nil})
+    # What is typed before the list is there counts.
+    s = s |> go({:box, :return}) |> go({:program, id, {:answer, 1, saved}})
+    {s, []} = ask.(s, choose)
+    items = fn s -> Policy.view(s).box.items end
+    marked = fn s -> Enum.at(items.(s), Policy.view(s).box.hover) end
+
+    assert ["> |", :separator, "Browser left", "Terminals", "Left half", :separator, foot] =
+             items.(s)
+
+    assert foot == "Return: do it  Delete: to the trash  Escape: close"
+    assert marked.(s) == "Browser left"
+
+    down = go(s, {:box, :down})
+    assert marked.(down) == "Terminals"
+    assert marked.(Enum.reduce(1..9, s, fn _, s -> go(s, {:box, :down}) end)) == "Left half"
+    assert marked.(go(down, {:box, :page_up})) == "Browser left"
+
+    left = go(down, {:box, {:text, "lft"}})
+    assert ["> lft|", :separator, one, two, :separator, _] = items.(left)
+    assert {Enum.sort([one, two]), marked.(left)} == {["Browser left", "Left half"], one}
+    none = go(left, {:box, {:text, "zz"}})
+    assert ["> lftzz|", :separator, "Nothing like that", _] = items.(none)
+    assert Policy.view(none).box.hover == nil
+    for key <- [:return, :delete, :up, :down], do: assert(go(none, {:box, key}).box.wait == :choose)
+
+    # Delete is also for what is written.
+    back = left |> go({:box, :home}) |> go({:box, :delete})
+    assert {back.box.after, back.box.wait} == {"ft", :choose}
+    deleted = go(down, {:box, :delete})
+    assert List.last(deleted.box.answers) == {:delete, "b"}
+    assert {trash, [{:work, ^id, 3, {:trash, "b"}}]} = ask.(deleted, {:trash, "b"})
+    trash = go(trash, {:program, id, {:answer, 3, :ok}})
+    {fewer, []} = ask.(trash, {:choose, %{elem(choose, 1) | items: List.delete_at(saved, 1)}})
+    assert marked.(fewer) == "Left half"
+
+    # Return, or a click.
+    chosen = go(down, {:box, :return})
+    assert List.last(chosen.box.answers) == {:chosen, "b"}
+    {x, y, _, _} = Policy.view(s).box.rect
+    press = fn s, row -> s |> go({:pointer, x + 20, y + 2 + row * 24 + 9}) |> go({:box, :focus}) end
+    assert List.last(press.(s, 4).box.answers) == {:chosen, "c"}
+    for row <- [0, 1, 5, 6], do: assert(press.(s, row).box.wait == :choose)
+
+    # Only what is in the list can be run or deleted.
+    for kind <- [:run, :trash] do
+      {no, []} = ask.(chosen, {kind, "/etc/passwd"})
+      assert {:error, _} = List.last(no.box.answers)
+    end
+
+    {ran, []} = ask.(chosen, {:run, "b"})
+    assert %{box: nil, running: %{program: {:eyg, "b", _}}} = ran
+
+    # It is made anew each time.
+    assert go(s, {:box, :escape}).box == nil
+    assert key(s, :tell).box == nil
+
+    # More than there is room for: the marked one is seen.
+    many = for i <- 1..200, do: %{name: "#{i}", text: "number #{i} " <> String.duplicate("x", 100)}
+    {long, []} = ask.(s, {:choose, %{items: many, choose: "do it", delete: ""}})
+    long = Enum.reduce(1..120, long, fn _, s -> go(s, {:box, :down}) end)
+    assert marked.(long) =~ "number 121 x"
+    %{rect: {_, y, _, h}} = Policy.view(long).box
+    assert y + h <= 800
+    assert marked.(go(long, {:box, :page_down})) =~ ~r/number 1[3-9]/
+  end
+
+  test "what was said in Ask is still there after Tell" do
+    s = key(three(), :ask)
+    {:eyg, _, ask} = s.box.program
+    s = s |> go({:program, ask, {:ask, 1, {:box, ["Hello"]}}})
+    s = go(s, {:program, ask, {:ask, 2, {:model, []}}})
+
+    {tell, [{:stop, ^ask}, {:later, _, {:program, ^ask, {:forget, 1}} = forget}]} =
+      Policy.action(s, :tell)
+
+    {:eyg, _, id} = tell.box.program
+    assert Enum.sort(for p <- Policy.view(tell).programs, do: p.id) == Enum.sort([ask, id])
+
+    # It goes on until it waits for the user, and does not show.
+    tell = go(tell, {:program, ask, {:ask, 3, {:line, %{empty: "", tab: "", new: ""}}}})
+    assert {:eyg, {:own, "tell.eyg"}, ^id} = tell.box.program
+    refute "Hello" in Policy.view(tell).box.items
+
+    for again <- [key(tell, :ask), tell |> go({:box, :escape}) |> key(:ask)] do
+      assert "Hello" in Policy.view(again).box.items
+      assert %{focused: true} = Policy.view(again).box
+      assert {again.box.wait, again.parked} == {:line, %{}}
+      assert go(again, forget) == again
+    end
+
+    assert %{parked: none, box: %{}} = go(tell, forget)
+    assert none == %{}
+  end
+
   test "menu: press, drag to an item, release; then click a window" do
     s = desk() |> add(1) |> go([{:desktop, :press, @right, {10, 40}}])
     {x, y, _, _} = s.menu.rect
@@ -1183,20 +1301,29 @@ defmodule Slussen.PolicyTest do
   test "the list of shortcuts" do
     config =
       Slussen.Config.merge(Slussen.Config.defaults(), %{
-        keys: %{"super+t" => :terminal, "super+space" => {:spawn, "x y"}, "mute" => {:spawn, "z"}},
+        keys: %{"super+w" => :terminal, "super+space" => {:spawn, "x y"}, "mute" => {:spawn, "z"}},
         help: %{"super+space" => "Launcher"}
       })
 
     rows = Slussen.Help.rows(config)
-    assert {"Super+Return, Super+T", "Terminal"} in rows
+    assert {"Super+Return, Super+W", "Terminal"} in rows
     assert {"Super+arrows", "Focus the window that way"} in rows
-    assert [{_, "This list"}, {"Super+A", "Ask" <> _} | _] = rows
+    assert [{_, "This list"}, {"Super+A", "Ask" <> _}, {"Super+S", _}, {"Super+T", _} | _] = rows
     assert {"Super+Shift+Left/Right", "To another monitor"} in rows
     assert {"Super+/, Super+?", "This list"} in rows
     assert {"Super+Space", "Launcher"} in rows
     assert {"Super+X, Right-click desktop", "Window menu"} in rows
     assert {"Super+left-drag", "Move"} in rows
     assert Enum.uniq_by(rows, &elem(&1, 1)) == rows
+    # What belongs together is together, also with the mouse.
+    texts = Enum.map(rows, &elem(&1, 1))
+    at = fn start -> Enum.find_index(texts, &String.starts_with?(&1, start)) end
+    order = ["Tell", "Next recent", "Previous recent", "Focus", "Move:", "Resize:"]
+    order = order ++ ["Snap", "Hide", "Bring back", "Undo", "Terminal", "Launcher", "Log out"]
+    order = Enum.map(order, at)
+    assert order == Enum.sort(order)
+    assert Enum.at(texts, at.("Move:") + 1) == "Move"
+    assert List.last(texts) == "Log out"
     no_key = Slussen.Config.merge(config, %{keys: %{"super+x" => nil}})
     assert {"Right-click desktop", "Window menu"} in Slussen.Help.rows(no_key)
     refute Enum.any?(rows, fn {keys, _} -> keys =~ ~r/mute|backtab/i end)

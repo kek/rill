@@ -73,6 +73,8 @@ defmodule Slussen.Config do
         "super+`" => :overview,
         "super+z" => :undo,
         "super+a" => :ask,
+        "super+s" => :save,
+        "super+t" => :tell,
         "super+left" => {:focus, :left},
         "super+right" => {:focus, :right},
         "super+up" => {:focus, :up},

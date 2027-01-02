@@ -66,7 +66,8 @@ let chat = !fix((chat, state) -> {
           let _ = perform Close({})
           let news = "(The last plan was carried out.) "
           let lines = add(lines, "Done.")
-          chat({lines: lines, plan: nothing, reading: False({}), news: news, ..state})
+          // The next program does only what is asked for after this.
+          chat({lines: lines, asked: "", plan: nothing, reading: False({}), news: news, ..state})
         }
         Error(reason) -> {
           let _ = perform Preview([])

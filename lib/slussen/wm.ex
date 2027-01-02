@@ -877,6 +877,11 @@ defmodule Slussen.WM do
     s
   end
 
+  defp effect({:save, program}, s) do
+    Slussen.Reload.notify(Slussen.Ask.save_last(program))
+    s
+  end
+
   defp effect({:say, text}, s) do
     Slussen.Reload.notify(text)
     s

@@ -39,6 +39,41 @@ defmodule Slussen.EygTest do
     assert Eyg.next(forever, [], timeout: 100) == {:error, "it took too long"}
   end
 
+  test "Tell: delete one, and do another" do
+    code = File.read!("priv/eyg/tell.eyg")
+    [a, b] = for n <- ["a", "b"], do: %{name: n, text: "do #{n}"}
+    choose = &{:choose, %{items: &1, choose: "do it", delete: "to the trash"}}
+
+    talk = [
+      {{:box, []}, :ok},
+      {{:saved, nil}, [a, b]},
+      {choose.([a, b]), {:delete, "a"}},
+      {{:trash, "a"}, {:error, "no"}},
+      {{:box, ["Not deleted: no"]}, :ok},
+      {{:saved, nil}, [a, b]},
+      {choose.([a, b]), {:delete, "a"}},
+      {{:trash, "a"}, :ok},
+      {{:box, ["It is in the trash now."]}, :ok},
+      {{:saved, nil}, [b]},
+      {choose.([b]), {:chosen, "b"}},
+      {{:run, "b"}, {:error, "gone"}}
+    ]
+
+    answers =
+      Enum.reduce(talk, [], fn {request, answer}, answers ->
+        assert Eyg.next(code, answers) == {:ask, request}
+        answers ++ [answer]
+      end)
+
+    assert Eyg.next(code, answers) == {:done, "gone"}
+    assert {:ask, {:box, ["Nothing is saved." <> _]}} = Eyg.next(code, [:ok, []])
+    assert {:ask, {:choose, %{items: []}}} = Eyg.next(code, [:ok, [], :ok])
+
+    # A program that a model wrote can do none of this.
+    for effect <- ["Saved({})", "Run(\"a\")", "Trash(\"a\")"],
+        do: assert({:error, _} = Eyg.next("perform #{effect}", [], effects: ["Desktop", "Plan"]))
+  end
+
   test "the box of Super+A: a second try, a change, and then yes" do
     code = File.read!("priv/eyg/ask.eyg")
     m = &%{said: &1, code: "c" <> &1, answer: "a" <> &1}

@@ -16,7 +16,8 @@ defmodule Slussen.Eyg do
   Other windows can be used meanwhile.
 
   Escape only hides the box, and stops the model. The program goes on waiting. The key that
-  started it opens the box again. After ten minutes without that, it is ended.
+  started it opens the box again. After ten minutes without that, it is ended. With a list
+  from `Choose` it ends at once.
 
   | Effect | Argument | Answer |
   |---|---|---|
@@ -27,15 +28,19 @@ defmodule Slussen.Eyg do
   | `Preview` | steps, as for `Plan`; none to take it away | what does not show as a place, as lines. Nothing moves |
   | `Model` | `[User(text), Model(text), …]` | `{said, code, answer}` from the model in the config, which is also told about the desktop |
   | `Rehearse` | a program | `{steps, text}`: what it would do, and how it ended |
-  | `Keep` | `{text, code}` | `{}`; what `slussenctl 'save("name")'` saves |
+  | `Keep` | `{text, code}` | `{}`; what Super+S saves |
+  | `Saved` | `{}` | the programs next to the config, newest first, as `[{name, text}]` |
+  | `Choose` | `{items, choose, delete}`: what to choose from, as from `Saved`, and what Return and Delete do, or `""` | `Chosen(name)` or `Delete(name)`. Writing finds what is like that |
+  | `Run` | a name from `Saved` | only if it cannot. This program ends, and that one runs |
+  | `Trash` | a name from `Saved` | `{}` when the file is in the trash |
 
   A program with a box cannot use `PickWindow` and `Sweep` after the box has opened.
 
   The steps of a plan are `Place({window, rect})`, `Focus(window)`, `Hide(window)` and
   `Show(window)`. A window is a number, and a rectangle is `{x, y, width, height}`. The answers come as
   `Ok(answer)` or `Error(reason)`. There are no other effects: a program that uses one is
-  refused before it runs, so what is in the file cannot close windows, start programs, or read
-  what is in a window other than its title. With `Model` it can send what it knows to the
+  refused before it runs, so what is in the file cannot close windows, start applications, or
+  read what is in a window other than its title. With `Model` it can send what it knows to the
   model in the config.
 
   A program ends with text, which is shown if it is not empty.
@@ -130,6 +135,8 @@ defmodule Slussen.Eyg do
         Show: integer()
       )
 
+    item = record(name: string(), text: string())
+
     %{
       "PickWindow" => effect(list(integer()), integer()),
       "Sweep" => effect(record([]), rect),
@@ -151,7 +158,15 @@ defmodule Slussen.Eyg do
           record(said: string(), code: string(), answer: string())
         ),
       "Rehearse" => effect(string(), record(steps: list(step), text: string())),
-      "Keep" => effect(record(text: string(), code: string()), record([]))
+      "Keep" => effect(record(text: string(), code: string()), record([])),
+      "Saved" => effect(record([]), list(item)),
+      "Choose" =>
+        effect(
+          record(items: list(item), choose: string(), delete: string()),
+          union(Chosen: string(), Delete: string())
+        ),
+      "Run" => effect(string(), record([])),
+      "Trash" => effect(string(), record([]))
     }
   end
 
@@ -177,6 +192,16 @@ defmodule Slussen.Eyg do
   defp request("Rehearse", code), do: {:rehearse, code}
   defp request("Keep", %{"text" => text, "code" => code}), do: {:keep, %{text: text, code: code}}
 
+  defp request("Saved", _), do: {:saved, nil}
+
+  defp request("Choose", %{"items" => items, "choose" => choose, "delete" => delete}) do
+    items = for %{"name" => name, "text" => text} <- items, do: %{name: name, text: text}
+    {:choose, %{items: items, choose: choose, delete: delete}}
+  end
+
+  defp request("Run", name), do: {:run, name}
+  defp request("Trash", name), do: {:trash, name}
+
   defp step(%{"tag" => "Place", "value" => %{"window" => id, "rect" => r}}),
     do: {:place, id, {r["x"], r["y"], r["width"], r["height"]}}
 
@@ -185,9 +210,14 @@ defmodule Slussen.Eyg do
   defp step(%{"tag" => "Show", "value" => id}), do: {:show, id}
 
   defp answer(_, {:error, reason}), do: {:error, String.slice(reason, 0, 500)}
-  defp answer(effect, :ok) when effect in ["Plan", "Box", "Page", "Keep", "Close"], do: {:ok, %{}}
-  defp answer(effect, value) when effect in ["Preview", "Model"], do: {:ok, value}
 
+  defp answer(effect, :ok) when effect in ["Plan", "Box", "Page", "Keep", "Close", "Trash"],
+    do: {:ok, %{}}
+
+  defp answer(effect, value) when effect in ["Preview", "Model", "Saved"], do: {:ok, value}
+
+  defp answer("Choose", {:chosen, name}), do: {:ok, tag("Chosen", name)}
+  defp answer("Choose", {:delete, name}), do: {:ok, tag("Delete", name)}
   defp answer("Line", :tab), do: {:ok, tag("Tab", %{})}
   defp answer("Line", :new), do: {:ok, tag("New", %{})}
   defp answer("Line", text), do: {:ok, tag("Text", text)}

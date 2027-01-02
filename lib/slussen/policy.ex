@@ -58,6 +58,8 @@ defmodule Slussen.Policy do
           # A program in EYG with a box in the corner, see `Slussen.Eyg`, and what is written
           # there. It has the keyboard as long as `seq` is `focus_seq`.
           box: nil,
+          # Hidden ones, by the number of their programs, while another is in its place.
+          parked: %{},
           # The last program from a model that was agreed to.
           agreed: nil,
           # How many in EYG have been started, to tell them apart.
@@ -89,6 +91,8 @@ defmodule Slussen.Policy do
   end
 
   ## Events
+
+  @tell {:own, "tell.eyg"}
 
   def handle(s, {:config, config}), do: {%{s | config: config}, []}
   def handle(s, {:metrics, m}), do: {%{s | metrics: m, menu: nil}, []}
@@ -429,6 +433,13 @@ defmodule Slussen.Policy do
     end
   end
 
+  def handle(%{parked: parked} = s, {:program, id, _} = event) when is_map_key(parked, id) do
+    {box, others} = Map.pop!(parked, id)
+    {after_it, effects} = handle(%{s | box: box, parked: others}, event)
+    others = if after_it.box, do: Map.put(others, id, after_it.box), else: others
+    {%{after_it | box: s.box, parked: others}, effects}
+  end
+
   def handle(%{box: %{program: {:eyg, _, id}} = box} = s, {:program, id, event}) do
     n = length(box.answers) + 1
 
@@ -443,8 +454,19 @@ defmodule Slussen.Policy do
   end
 
   def handle(%{box: box} = s, {:box, _}) when box == nil or not box.open, do: {s, []}
-  def handle(s, {:box, :focus}), do: {focus_box(s), []}
-  def handle(s, {:box, :escape}), do: hide_box(s)
+
+  def handle(s, {:box, :focus}) do
+    s = focus_box(s)
+
+    # Clicked on, which in a list chooses.
+    case Box.click(s.box, s.pointer, usable_at(s, s.box.spot), s.metrics) do
+      nil -> {s, []}
+      answer -> {box_answer(s, answer), []}
+    end
+  end
+
+  def handle(s, {:box, :escape}),
+    do: if(fleeting?(s.box), do: {close_box(s), []}, else: hide_box(s))
 
   def handle(s, {:box, input}) do
     case Box.input(s.box, input, usable_at(s, s.box.spot), s.metrics) do
@@ -490,22 +512,34 @@ defmodule Slussen.Policy do
 
   def action(%{locked: true} = s, :ask), do: {s, []}
 
-  def action(%{box: %{program: {:eyg, {:own, "ask.eyg"}, _}}} = s, :ask),
-    do: {show_box(idle(s)), []}
-
   def action(s, :ask) do
-    s = %{idle(s) | programs: s.programs + 1}
-    {open_box(s, {:eyg, {:own, "ask.eyg"}, s.programs}), []}
+    file = {:own, "ask.eyg"}
+    s = idle(s)
+    with nil <- show_again(s, file), s = new_program(s), do: open_box(s, {:eyg, file, s.programs})
   end
 
   def action(%{locked: true} = s, {:eyg, _}), do: {s, []}
 
-  def action(%{box: %{program: {:eyg, file, _}}} = s, {:eyg, file}),
-    do: {show_box(idle(s)), []}
-
   def action(s, {:eyg, file}) do
-    s = %{s | menu: nil, switcher: nil, op: nil, overview: nil, programs: s.programs + 1}
-    start(s, {:eyg, file, s.programs})
+    with nil <- show_again(idle(s), file) do
+      s = new_program(%{s | menu: nil, switcher: nil, op: nil, overview: nil})
+      start(s, {:eyg, file, s.programs})
+    end
+  end
+
+  # What Ask did last, to do it again with Tell.
+  def action(%{locked: true} = s, what) when what in [:save, :tell], do: {s, []}
+  def action(%{agreed: nil} = s, :save), do: {s, [{:say, "Ask has done nothing yet to save."}]}
+  def action(s, :save), do: {s, [{:save, s.agreed}]}
+
+  def action(s, :tell) do
+    case s.box do
+      %{program: {:eyg, @tell, _}} ->
+        {if(box_focused?(s), do: close_box(s), else: focus_box(s)), []}
+
+      _ ->
+        s |> idle() |> new_program() |> then(&open_box(&1, {:eyg, @tell, &1.programs}))
+    end
   end
 
   def action(s, :terminal), do: {s, [{:spawn, s.config.terminal}]}
@@ -681,7 +715,39 @@ defmodule Slussen.Policy do
   # How long a hidden box is kept.
   @forget 600_000
 
-  defp open_box(s, program), do: focus_box(%{s | box: Box.new(program, spot(s))})
+  defp open_box(s, program) do
+    {s, effects} = park(s)
+    {focus_box(%{s | box: Box.new(program, spot(s))}), effects}
+  end
+
+  # There is one box on the screen. The one before waits, as if hidden.
+  defp park(%{box: nil} = s), do: {s, []}
+
+  defp park(s) do
+    cond do
+      fleeting?(s.box) -> {close_box(s), []}
+      s.box.open -> s |> hide_box() |> then(fn {s, effects} -> {put_away(s), effects} end)
+      true -> {put_away(s), []}
+    end
+  end
+
+  # A list is made again when it is needed.
+  defp fleeting?(box), do: box.choose != nil or match?({:eyg, @tell, _}, box.program)
+
+  defp put_away(%{box: %{program: {:eyg, _, id}} = box} = s),
+    do: %{s | box: nil, parked: Map.put(s.parked, id, box)}
+
+  # The box of the program in this file, if it has one that waits.
+  defp show_again(%{box: %{program: {:eyg, file, _}}} = s, file), do: {show_box(s), []}
+
+  defp show_again(s, file) do
+    with {id, box} <- Enum.find(s.parked, &match?({_, %{program: {:eyg, ^file, _}}}, &1)) do
+      {s, effects} = park(s)
+      {show_box(%{s | box: box, parked: Map.delete(s.parked, id)}), effects}
+    end
+  end
+
+  defp new_program(s), do: %{s | programs: s.programs + 1}
 
   # On the monitor that is used now, unless it is already on one.
   defp show_box(%{box: %{open: true}} = s), do: focus_box(s)
@@ -723,10 +789,25 @@ defmodule Slussen.Policy do
     do: {box_answer(%{s | box: %{s.box | lines: lines, page: nil}}, :ok), []}
 
   defp box_asked(s, {:page, text}),
-    do: {box_answer(%{s | box: %{s.box | page: text, top: 0}}, :ok), []}
+    do: {box_answer(%{s | box: %{s.box | page: text, top: 0, choose: nil}}, :ok), []}
 
   defp box_asked(s, {:line, %{empty: empty, tab: tab, new: new}}),
-    do: {%{s | box: %{s.box | wait: :line, hint: empty, tab: tab, new: new}}, []}
+    do: {%{s | box: %{s.box | wait: :line, choose: nil, hint: empty, tab: tab, new: new}}, []}
+
+  defp box_asked(s, {:choose, choose}),
+    do: {%{s | box: Box.choose(s.box, choose)}, []}
+
+  # Only what it has been told of. It ends, and that one runs instead.
+  defp box_asked(s, {kind, file} = request) when kind in [:run, :trash] do
+    known =
+      for list when is_list(list) <- s.box.answers, %{name: name} <- list, do: name
+
+    cond do
+      file not in known -> {box_answer(s, {:error, "it is not one of those that are saved"}), []}
+      kind == :trash -> box_work(s, request)
+      true -> s |> close_box() |> action({:eyg, file})
+    end
+  end
 
   defp box_asked(s, {:close, _}) do
     {s, effects} = if s.box.open, do: hide_box(s), else: {s, []}
@@ -743,11 +824,8 @@ defmodule Slussen.Policy do
     end
   end
 
-  defp box_asked(s, {kind, _} = request) when kind in [:model, :rehearse] do
-    {:eyg, _, id} = s.box.program
-    n = length(s.box.answers) + 1
-    {%{s | box: %{s.box | wait: :work, work: request}}, [{:work, id, n, request}]}
-  end
+  defp box_asked(s, {kind, _} = request) when kind in [:model, :rehearse, :saved],
+    do: box_work(s, request)
 
   defp box_asked(s, {:keep, program}), do: {box_answer(%{s | agreed: program}, :ok), []}
 
@@ -757,6 +835,11 @@ defmodule Slussen.Policy do
   defp box_asked(s, request) do
     {answer, s, effects} = perform(s, request)
     {box_answer(s, answer), effects}
+  end
+
+  defp box_work(%{box: %{program: {:eyg, _, id}}} = s, request) do
+    n = length(s.box.answers) + 1
+    {%{s | box: %{s.box | wait: :work, work: request}}, [{:work, id, n, request}]}
   end
 
   ## Running a `Slussen.Interaction`
@@ -792,9 +875,23 @@ defmodule Slussen.Policy do
          %{running: %{program: {:eyg, _, _} = program, answers: answers}} = s,
          {kind, _} = request
        )
-       when kind in [:box, :page, :line, :preview, :model, :rehearse, :keep, :close] do
-    s = open_box(%{s | running: nil}, program)
-    box_asked(%{s | box: %{s.box | answers: answers}}, request)
+       when kind in [
+              :box,
+              :page,
+              :line,
+              :preview,
+              :model,
+              :rehearse,
+              :keep,
+              :close,
+              :saved,
+              :choose,
+              :run,
+              :trash
+            ] do
+    {s, hidden} = open_box(%{s | running: nil}, program)
+    {s, effects} = box_asked(%{s | box: %{s.box | answers: answers}}, request)
+    {s, hidden ++ effects}
   end
 
   defp asked(s, request) do
@@ -1680,7 +1777,10 @@ defmodule Slussen.Policy do
       list: list(s),
       # Each runs as long as it is here.
       programs:
-        for %{program: {:eyg, file, id}, answers: answers} <- [s.running, s.box] do
+        for %{program: {:eyg, file, id}, answers: answers} <- [
+              s.running,
+              s.box | Map.values(s.parked)
+            ] do
           %{id: id, file: file, answers: answers}
         end,
       outline: if(s.running && s.running.from, do: sweep(s.running.from, s.pointer)),

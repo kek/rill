@@ -1,0 +1,32 @@
+// Tell, on Super+T: choose something that is saved, and it is done. `lines` is what the box
+// says below the list.
+let tell = !fix((tell, lines) -> {
+  let _ = perform Box(lines)
+  match perform Saved({}) {
+    Error(reason) -> { reason }
+    Ok(saved) -> {
+      let _ = match !list_pop(saved) {
+        Ok(_) -> { Ok({}) }
+        Error(_) -> { perform Box(["Nothing is saved. Super+S saves what Ask did last."]) }
+      }
+      match perform Choose({items: saved, choose: "do it", delete: "to the trash"}) {
+        Error(reason) -> { reason }
+        Ok(choice) -> {
+          match choice {
+            Chosen(name) -> {
+              match perform Run(name) { Ok(_) -> { "" } Error(reason) -> { reason } }
+            }
+            Delete(name) -> {
+              match perform Trash(name) {
+                Ok(_) -> { tell(["It is in the trash now."]) }
+                Error(reason) -> { tell([!string_append("Not deleted: ", reason)]) }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+})
+
+tell([])

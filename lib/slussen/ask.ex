@@ -61,6 +61,13 @@ defmodule Slussen.Ask do
     end
   end
 
+  defp answer({:saved, _}, _, _), do: saved()
+
+  defp answer({:trash, file}, _, _) do
+    with {:error, reason} <- Slussen.Trash.put(file),
+         do: {:error, "#{:file.format_error(reason)}"}
+  end
+
   # Read when it is needed, so that the key is not in the state of anything, which ends up in
   # the log if it crashes.
   defp model do
@@ -226,9 +233,79 @@ defmodule Slussen.Ask do
     cond do
       not (name =~ ~r/\A[\w-]+\z/) -> {:error, "a name has only letters, digits, _ and -"}
       File.exists?(file) -> {:error, "there is one already: #{file}"}
-      true -> with :ok <- File.write(file, [about, code]), do: {:ok, {:eyg, file}}
+      true -> with :ok <- File.write(file, [about, "\n", code]), do: {:ok, {:eyg, file}}
     end
   end
 
   def save(_, nil), do: {:error, "there is no program to save"}
+
+  @doc "Saves a program under a name made from what was asked for. Says how it went."
+  def save_last(%{text: text, code: code} = program) do
+    same = Enum.find(files(), fn {_, content} -> String.ends_with?(content, code) end)
+
+    if same do
+      "Already saved: #{label(same)}"
+    else
+      base = file_name(text)
+      names = [base | for(n <- 2..999, do: "#{base}-#{n}")]
+      taken = for {file, _} <- files(), do: Path.basename(file, ".eyg")
+
+      case save(Enum.find(names, &(&1 not in taken)), program) do
+        {:ok, {:eyg, file}} ->
+          "Saved: #{label({file, File.read!(file)})}"
+
+        {:error, reason} ->
+          "Could not save: #{if is_atom(reason), do: :file.format_error(reason), else: reason}"
+      end
+    end
+  end
+
+  @doc "The programs next to the config, newest first. The name is the file, and the text what it does."
+  def saved, do: for({file, _} = program <- files(), do: %{name: file, text: label(program)})
+
+  defp files do
+    found =
+      for file <- Path.wildcard(Path.join(Path.dirname(Slussen.Config.path()), "*.eyg")),
+          {:ok, %{mtime: time}} <- [File.stat(file, time: :posix)],
+          {:ok, content} <- [File.read(file)],
+          String.valid?(content),
+          do: {-time, file, content}
+
+    for {_, file, content} <- Enum.sort(found), do: {file, content}
+  end
+
+  # The comment that it begins with, or else the name of the file.
+  defp label({file, content}) do
+    about =
+      content
+      |> String.split(~r/\R/)
+      |> Enum.take_while(&String.starts_with?(&1, "//"))
+      |> Enum.map(
+        &(&1
+          |> String.trim_leading("/")
+          |> String.replace(~r/[\s\p{C}]+/u, " ")
+          |> String.trim())
+      )
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join(", ")
+
+    cond do
+      about == "" -> Path.basename(file, ".eyg")
+      String.length(about) > 70 -> String.slice(about, 0, 69) <> "…"
+      true -> about
+    end
+  end
+
+  defp file_name(text) do
+    name =
+      text
+      |> String.normalize(:nfd)
+      |> String.replace(~r/\p{M}/u, "")
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/, "-")
+      |> String.slice(0, 40)
+      |> String.trim("-")
+
+    if name == "", do: "saved", else: name
+  end
 end

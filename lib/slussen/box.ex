@@ -8,6 +8,8 @@ defmodule Slussen.Box do
   """
 
   @width 420
+  # How many characters wide a list is.
+  @list 72
   # How many characters wide a page is.
   @page 100
   # As much as one may write, in characters.
@@ -33,6 +35,10 @@ defmodule Slussen.Box do
       # A long text instead of the lines, and the first row of it that is seen.
       page: nil,
       top: 0,
+      # A list to choose from by writing some of it: `items` as `{name, text}`, and what
+      # Return and Delete do. `pick` is which of those that match is marked.
+      choose: nil,
+      pick: 0,
       # What is before and after the cursor.
       before: "",
       after: "",
@@ -46,6 +52,25 @@ defmodule Slussen.Box do
     }
   end
 
+  @doc "Shows a list. What is written stays, as when something in it was deleted."
+  def choose(box, choose), do: clamp(%{box | wait: :choose, choose: choose, page: nil})
+
+  defp clamp(box), do: %{box | pick: box.pick |> min(length(found(box)) - 1) |> max(0)}
+
+  defp found(%{choose: %{items: items}} = box),
+    do: Slussen.Fuzzy.filter(items, box.before <> box.after, & &1.text)
+
+  @doc "What a click at a point answers, or `nil`."
+  def click(%{wait: :choose} = box, {px, py}, area, m) do
+    %{rect: {x, y, w, _}, first: first, list: {from, items}} = list(box, area, m, true)
+    row = floor((py - y - m.border) / m.row) - first
+
+    if px >= x and px < x + w and row >= 0 and row < length(items),
+      do: {:chosen, Enum.at(found(box), from + row).name}
+  end
+
+  def click(_, _, _, _), do: nil
+
   @doc """
   Something from the keyboard. `{:line, answer, box}` when that is an answer: the text,
   `:tab` or `:new`. Needs to know the size, as `view/4` does, to scroll.
@@ -55,6 +80,31 @@ defmodule Slussen.Box do
     %{rows: rows, fit: fit} = page(box, area, m)
     by = %{up: -1, down: 1, page_up: 2 - fit, page_down: fit - 2}[key]
     %{box | top: (box.top + by) |> min(length(rows) - fit) |> max(0)}
+  end
+
+  def input(%{choose: %{}} = box, key, area, m)
+      when key in [:up, :down, :page_up, :page_down] do
+    %{list: {_, items}} = list(box, area, m, true)
+    by = %{up: -1, down: 1, page_up: -length(items), page_down: length(items)}[key]
+    clamp(%{box | pick: box.pick + by})
+  end
+
+  def input(%{choose: %{}} = box, key, _, _)
+      when key == :return or (key == :delete and box.after == "") do
+    item = Enum.at(found(box), box.pick)
+
+    cond do
+      box.wait != :choose or item == nil -> box
+      key == :return -> {:line, {:chosen, item.name}, box}
+      box.choose.delete != "" -> {:line, {:delete, item.name}, box}
+      true -> box
+    end
+  end
+
+  # The best is marked when something else is written.
+  def input(%{choose: %{}} = box, key, _, _) do
+    now = input(box, key)
+    if now.before <> now.after == box.before <> box.after, do: now, else: %{now | pick: 0}
   end
 
   def input(box, key, _, _), do: input(box, key)
@@ -109,6 +159,12 @@ defmodule Slussen.Box do
     do: %{box | back: back, before: Enum.at([""] ++ box.past, back), after: ""}
 
   @doc "What to draw, and where, within `area`. `metrics` is that of the menu."
+  def view(%{choose: %{}} = box, focused?, area, m) do
+    %{rect: rect, rows: rows, first: first, list: {from, items}} = list(box, area, m, focused?)
+    hover = if items != [], do: first + box.pick - from
+    %{kind: :box, items: rows, hover: hover, rect: rect, focused: focused?}
+  end
+
   def view(%{page: page} = box, focused?, {ox, oy, _, _} = area, m) when page != nil do
     %{rows: rows, fit: fit, width: width, rest: rest} = page(box, area, m, focused?)
     # The screen may have become larger.
@@ -144,6 +200,48 @@ defmodule Slussen.Box do
   end
 
   defp gap(m), do: 2 * m.border + 8
+
+  # The line to write on is first, so that it stays where it is. `first` is the row that the
+  # list begins on, and `list` the part of it that there is room for, and where that begins.
+  defp list(box, {ox, oy, ow, oh}, m, focused?) do
+    gap = gap(m)
+    width = min(ceil((@list + 2) * m.char) + 2 * m.border, ow - 2 * gap)
+    chars = max(floor((width - 2 * m.border) / m.char) - 2, 8)
+    cursor = if focused?, do: "|", else: ""
+    line = wrap("> " <> box.before <> cursor <> box.after, chars) |> Enum.take(-3)
+    found = found(box)
+
+    keys =
+      cond do
+        not focused? -> "Click here to write"
+        found == [] -> "Escape: close"
+        true -> choose_keys(box.choose)
+      end
+
+    nothing = if found == [] and box.choose.items != [], do: ["Nothing like that"], else: []
+    below = Enum.flat_map(nothing ++ box.lines ++ [keys], &wrap(&1, chars))
+    room = div(oh - 2 * gap - 2 * m.border, m.row) - length(line) - length(below) - 2
+    fit = room |> min(length(found)) |> max(0)
+    # The marked one is in the middle, if there is more on both sides of it.
+    from = (box.pick - div(fit, 2)) |> min(length(found) - fit) |> max(0)
+    items = for item <- Enum.slice(found, from, fit), do: shorten(item.text, chars)
+    rows = line ++ [:separator] ++ items ++ if(items == [], do: [], else: [:separator]) ++ below
+
+    %{
+      rect: {ox + gap, oy + gap, width, length(rows) * m.row + 2 * m.border},
+      rows: rows,
+      first: length(line) + 1,
+      list: {from, items}
+    }
+  end
+
+  defp choose_keys(%{choose: choose, delete: delete}) do
+    delete = if delete != "", do: "  Delete: " <> delete
+    "Return: #{choose}#{delete}  Escape: close"
+  end
+
+  defp shorten(text, n),
+    do: if(String.length(text) > n, do: String.slice(text, 0, n - 1) <> "…", else: text)
 
   # The text as rows, how many of them there is room for, and what is below it.
   defp page(box, {_, _, ow, oh}, m, focused? \\ true) do

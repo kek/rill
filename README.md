@@ -30,6 +30,8 @@ made to be rewritten while it runs.
 | Super+? or Super+/ | show all shortcuts; any key or click closes it |
 | Super+Z | undo the last move, resize, snap, hide or plan |
 | Super+A | say what to do with the windows, see [below](#saying-what-to-do) |
+| Super+S | save what Ask did last |
+| Super+T | *Tell*: find something saved, and it is done |
 | Super+X | the menu, at the pointer (arrows and Return work) |
 | Super+Shift+Left/Right | to another monitor |
 | Super+Ctrl+Alt+Q | end the session |
@@ -38,7 +40,7 @@ Nothing needs the mouse. A key can also go to a window by name, or start the
 program when there is none: `"super+b" => {:find, "firefox", "firefox"}`.
 
 `:swap` and `:new`, as in the menu, have no keys unless you give them some:
-`"super+s" => :swap`. So does an interaction of your own, see [Programs in EYG](#programs-in-eyg).
+`"super+w" => :swap`. So does an interaction of your own, see [Programs in EYG](#programs-in-eyg).
 
 `{:pick_with, command}` lets a program such as fuzzel choose a window: it gets them
 in `$SLUSSEN_WINDOWS`, one per line (id, app id and title, with tabs between), and
@@ -199,10 +201,17 @@ It needs a model with an API like that of OpenAI, local or not, in the config:
 `leave_out`, also of hidden ones. It cannot do anything itself: its program runs on a copy of
 the desktop, and can only place, focus, hide and show windows.
 
-To keep a program that did the right thing, save it under a name, and put what that prints
-on a key. From then on it runs at once, without a model:
+Super+S saves the program that did the last thing you said yes to, so that it can be done
+again without a model. Super+T, *Tell*, lists all that are saved, the newest first. Write a few
+letters to find one, in order but not always next to each other. Return or a click does it at
+once, and Super+Z takes it back. Delete moves it to the trash of the desktop.
 
-    slussenctl 'save("columns")'
+They are files next to the config, such as `browser-on-the-left.eyg`. The comment at the top
+is what Tell shows, so change that to rename one. Programs
+that you write yourself are there too, if you put them in the same folder.
+
+To have one on a key of its own, put `{:eyg, file}` on it. `slussenctl 'save("columns")'`
+saves the last one under a name that you choose, and prints that.
 
 ## How it is made
 
@@ -253,16 +262,17 @@ in `priv/eyg/swap.eyg` that way too:
 
 Give it a key in the config:
 
-    "super+s" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
+    "super+w" => {:eyg, "~/src/slussen/priv/eyg/swap.eyg"}
 
 The file is read each time it starts. The effects are described in `Slussen.Eyg`. `PickWindow`,
 `Sweep`, `Rect`, `Desktop` and `Plan` arrange windows. `Box`, `Line`, `Page`, `Preview`, `Model`,
-`Rehearse`, `Keep` and `Close` are for a program with a box of its own, as that of Super+A, which is in
-`priv/eyg/ask.eyg`. With `Model` a program can send what it knows, such as titles, to the
+`Rehearse`, `Keep`, `Close`, `Saved`, `Choose`, `Run` and `Trash` are for a program with a box of
+its own, as Ask and Tell, which are `ask.eyg` and `tell.eyg` in `priv/eyg`. With `Model` a program can send what it knows, such as titles, to the
 model in the config.
 
 One that asks for anything else is refused before it runs: it cannot close windows, start
-programs or read files. A program that a model has written gets only `Desktop` and `Plan`.
+applications or read files. Of files it can only list, run and put in the trash those that are
+saved. A program that a model has written gets only `Desktop` and `Plan`.
 What is wrong with a program is shown as a notification.
 
 `Slussen.Wayland` speaks the Wayland protocol directly from Erlang's sockets, file
